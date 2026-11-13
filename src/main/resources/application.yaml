@@ -1,0 +1,61 @@
+spring:
+  main:
+    web-application-type: none
+  config:
+    import: "optional:configtree:/mnt/secrets/wa/"
+  application:
+    name: WA Task History Loader
+
+azure:
+  application-insights:
+    instrumentation-key: ${wa.AppInsightsInstrumentationKey:00000000-0000-0000-0000-000000000000}
+    # Query API of the App Insights resource that holds the "WA Task Management" telemetry.
+    host: https://api.applicationinsights.io/v1/apps
+    app-id: ${APP_INSIGHTS_APP_ID:}
+    # Give one of the two. A token comes from:
+    #   az account get-access-token --resource https://api.applicationinsights.io --query accessToken -o tsv
+    api-key: ${APP_INSIGHTS_API_KEY:}
+    bearer-token: ${APP_INSIGHTS_BEARER_TOKEN:}
+    role-name: WA Task Management
+    chunk: 1h
+    max-rows-per-query: 400000
+    # App Insights can take this long to show a record; EXTRACT refuses a window that ends more recently.
+    ingestion-delay: 10m
+
+history-loader:
+  # One of: SNAPSHOT, EXTRACT, PLAN, REPORT, BACKTEST, APPLY, ROLLBACK. Nothing runs without it.
+  command: ${LOADER_COMMAND:NONE}
+  # RESTORE rebuilds the real gap. BACKTEST hides an intact period, rebuilds it and compares; it never changes data.
+  mode: ${LOADER_MODE:RESTORE}
+  # Schema of the work database that holds this run's working tables.
+  work-schema: ${LOADER_WORK_SCHEMA:task_history_restore}
+  # UTC, for example 2026-11-05T09:12:44
+  gap-start: ${LOADER_GAP_START:}
+  gap-end: ${LOADER_GAP_END:}
+  # Only for BACKTEST: the moment to pretend the primary was read.
+  as-of: ${LOADER_AS_OF:}
+  # How long one COPY from the primary or the replica may run, overriding the server's statement_timeout
+  # (60s on the production primary) for that statement alone. 0 means no limit.
+  copy-timeout: ${LOADER_COPY_TIMEOUT:1h}
+  primary:
+    jdbc-url: jdbc:postgresql://${PRIMARY_DB_HOST:localhost}:${PRIMARY_DB_PORT:5432}/${PRIMARY_DB_NAME:cft_task_db}${PRIMARY_DB_OPTIONS:}
+    username: ${PRIMARY_DB_USERNAME:}
+    password: ${PRIMARY_DB_PASSWORD:}
+    maximum-pool-size: 2
+  replica:
+    jdbc-url: jdbc:postgresql://${REPLICA_DB_HOST:localhost}:${REPLICA_DB_PORT:5432}/${REPLICA_DB_NAME:cft_task_db_replica}${REPLICA_DB_OPTIONS:}
+    username: ${REPLICA_DB_USERNAME:}
+    password: ${REPLICA_DB_PASSWORD:}
+    maximum-pool-size: 2
+  # The throwaway database on this machine that holds everything the tool works out. The defaults are those
+  # of docker-compose.yml: start it with "docker compose up -d".
+  work:
+    jdbc-url: jdbc:postgresql://${WORK_DB_HOST:localhost}:${WORK_DB_PORT:5440}/${WORK_DB_NAME:task_history_loader}
+    username: ${WORK_DB_USERNAME:loader}
+    password: ${WORK_DB_PASSWORD:loader}
+    maximum-pool-size: 4
+  apply:
+    # APPLY and ROLLBACK change replica data only when this is true.
+    enabled: ${LOADER_APPLY_ENABLED:false}
+    rebuild-mode: ${LOADER_REBUILD_MODE:REPLACE}
+    max-tasks: ${LOADER_APPLY_MAX_TASKS:0}

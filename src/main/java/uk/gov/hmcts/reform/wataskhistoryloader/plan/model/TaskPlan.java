@@ -1,0 +1,28 @@
+package uk.gov.hmcts.reform.wataskhistoryloader.plan.model;
+
+import java.util.List;
+
+/**
+ * The outcome of planning one task.
+ *
+ * @param syncTaskRow the replica's tasks row is missing or out of date and must be copied from the primary
+ */
+public record TaskPlan(String taskId,
+                       boolean onReplica,
+                       Status status,
+                       boolean syncTaskRow,
+                       List<PlannedRow> rows,
+                       List<PlanIssue> issues,
+                       String detail) {
+
+    public enum Status {
+        /** There are rows to insert, or the task row needs copying. */
+        PLANNED,
+        /** The replica already has everything. */
+        NOTHING_TO_DO,
+        /** The start of the task's history cannot be established from the available evidence. */
+        UNRESOLVED,
+        /** The task changed too recently to tell a lost update from one still on its way; plan it again later. */
+        DEFERRED
+    }
+}

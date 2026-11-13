@@ -1,0 +1,187 @@
+plugins {
+  id 'application'
+  id 'jacoco'
+  id 'io.spring.dependency-management' version '1.1.7'
+  id 'org.springframework.boot' version '3.5.5'
+  id 'com.github.ben-manes.versions' version '0.52.0'
+  id 'org.sonarqube' version '6.3.1.5724'
+  /*
+    Applies analysis tools including checkstyle and OWASP Dependency checker.
+    See https://github.com/hmcts/gradle-java-plugin
+ */
+  id 'uk.gov.hmcts.java' version '0.12.70'
+}
+
+application {
+  mainClass = 'uk.gov.hmcts.reform.wataskhistoryloader.Application'
+  group = 'uk.gov.hmcts.reform'
+  version = '0.0.1'
+}
+
+java {
+  toolchain {
+    languageVersion = JavaLanguageVersion.of(21)
+  }
+}
+
+def configureSourceSet(String name) {
+  sourceSets.create(name) { sourceSet ->
+    sourceSet.java {
+      compileClasspath += sourceSets.main.output + sourceSets.test.output
+      runtimeClasspath += sourceSets.main.output + sourceSets.test.output
+      srcDir "src/${name}/java"
+    }
+    sourceSet.resources.srcDir "src/${name}/resources"
+  }
+}
+
+['smokeTest', 'integrationTest', 'functionalTest'].each { configureSourceSet(it) }
+
+configurations {
+  functionalTestImplementation.extendsFrom testImplementation
+  functionalTestRuntimeOnly.extendsFrom runtimeOnly
+
+  integrationTestImplementation.extendsFrom testImplementation
+  integrationTestRuntimeOnly.extendsFrom runtimeOnly
+
+  smokeTestImplementation.extendsFrom testImplementation
+  smokeTestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+tasks.withType(JavaCompile).configureEach {
+  options.compilerArgs << "-Xlint:unchecked" << "-Werror"
+}
+
+// https://github.com/gradle/gradle/issues/16791
+tasks.withType(JavaExec).configureEach {
+  javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+}
+
+tasks.withType(Test).configureEach {
+  useJUnitPlatform()
+  failFast = true
+
+  testLogging {
+    exceptionFormat = 'full'
+  }
+}
+
+tasks.register('functional', Test) {
+  description = "Runs functional tests"
+  group = "Verification"
+  testClassesDirs = sourceSets.functionalTest.output.classesDirs
+  classpath = sourceSets.functionalTest.runtimeClasspath
+}
+
+tasks.register('integration', Test) {
+  description = "Runs integration tests"
+  group = "Verification"
+  testClassesDirs = sourceSets.integrationTest.output.classesDirs
+  classpath = sourceSets.integrationTest.runtimeClasspath
+  failFast = true
+}
+
+tasks.register('smoke', Test) {
+  description = "Runs Smoke Tests"
+  group = "Verification"
+  testClassesDirs = sourceSets.smokeTest.output.classesDirs
+  classpath = sourceSets.smokeTest.runtimeClasspath
+}
+
+jacocoTestReport {
+  executionData(test, integration)
+  reports {
+    xml.getRequired().set(true)
+    csv.getRequired().set(false)
+    html.getRequired().set(true)
+  }
+}
+
+tasks.sonarqube.dependsOn(jacocoTestReport)
+tasks.check.dependsOn(integration)
+
+sonarqube {
+  properties {
+    property "sonar.projectName", "Reform :: wa-task-history-loader"
+    property "sonar.projectKey", "uk.gov.hmcts.reform:wa-task-history-loader"
+  }
+}
+
+// before committing a change, make sure task still works
+dependencyUpdates {
+  def isNonStable = { String version ->
+    def stableKeyword = ['RELEASE', 'FINAL', 'GA'].any { qualifier -> version.toUpperCase().contains(qualifier) }
+    def regex = /^[0-9,.v-]+$/
+    return !stableKeyword && !(version ==~ regex)
+  }
+  rejectVersionIf { selection -> // <---- notice how the closure argument is named
+    return isNonStable(selection.candidate.version) && !isNonStable(selection.currentVersion)
+  }
+}
+
+// https://jeremylong.github.io/DependencyCheck/dependency-check-gradle/configuration.html
+dependencyCheck {
+  suppressionFile = 'config/owasp/suppressions.xml'
+}
+
+repositories {
+  mavenLocal()
+  mavenCentral()
+  maven {
+    url = uri('https://pkgs.dev.azure.com/hmcts/Artifacts/_packaging/hmcts-lib/maven/v1')
+  }
+}
+
+ext {
+  log4JVersion = "2.25.1"
+  logbackVersion = "1.5.18"
+}
+
+ext['snakeyaml.version'] = '2.0'
+
+dependencies {
+  implementation group: 'org.springframework.boot', name: 'spring-boot-starter'
+  implementation group: 'org.springframework.boot', name: 'spring-boot-starter-json'
+  implementation group: 'org.springframework.boot', name: 'spring-boot-starter-jdbc'
+  implementation group: 'org.postgresql', name: 'postgresql'
+
+  implementation group: 'com.github.hmcts.java-logging', name: 'logging', version: '8.0.0'
+
+  implementation group: 'org.apache.logging.log4j', name: 'log4j-api', version: log4JVersion
+  implementation group: 'org.apache.logging.log4j', name: 'log4j-to-slf4j', version: log4JVersion
+  implementation group: 'ch.qos.logback', name: 'logback-classic', version: logbackVersion
+  implementation group: 'ch.qos.logback', name: 'logback-core', version: logbackVersion
+
+  compileOnly group: 'org.projectlombok', name: 'lombok'
+  annotationProcessor group: 'org.projectlombok', name: 'lombok'
+  testCompileOnly group: 'org.projectlombok', name: 'lombok'
+  testAnnotationProcessor group: 'org.projectlombok', name: 'lombok'
+  integrationTestCompileOnly group: 'org.projectlombok', name: 'lombok'
+  integrationTestAnnotationProcessor group: 'org.projectlombok', name: 'lombok'
+
+  testImplementation group: 'org.springframework.boot', name: 'spring-boot-starter-test'
+  testRuntimeOnly group: 'org.junit.platform', name: 'junit-platform-launcher'
+  integrationTestRuntimeOnly group: 'org.junit.platform', name: 'junit-platform-launcher'
+
+  integrationTestImplementation group: 'org.testcontainers', name: 'postgresql'
+  integrationTestImplementation group: 'org.testcontainers', name: 'junit-jupiter'
+}
+
+bootJar {
+  archiveFileName = "wa-task-history-loader.jar"
+
+  manifest {
+    attributes('Implementation-Version': project.version.toString())
+  }
+}
+
+// Gradle 7.x issue, workaround from: https://github.com/gradle/gradle/issues/17236#issuecomment-894768083
+['processSmokeTestResources', 'processIntegrationTestResources', 'processFunctionalTestResources'].each { name ->
+  rootProject.tasks.named(name) {
+    duplicatesStrategy = 'include'
+  }
+}
+
+wrapper {
+    distributionType = Wrapper.DistributionType.ALL
+}
