@@ -1,6 +1,8 @@
 package uk.gov.hmcts.reform.wataskhistoryloader.telemetry;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.time.LocalDateTime;
 
@@ -73,6 +75,16 @@ class TelemetryQueriesTest {
         assertThat(kql)
             .contains("cloud_RoleName == \"Role\" and message startswith \"Task Action:\"")
             .contains("cloud_RoleName == \"Role\" and success == true");
+    }
+
+    @ParameterizedTest
+    @EnumSource(TelemetryStream.class)
+    void kind_column_is_quoted_because_kind_is_a_kusto_keyword(TelemetryStream stream) {
+        String kql = TelemetryQueries.forStream(stream, FROM, TO, "Role");
+
+        assertThat(kql).contains("['kind']");
+        // Once the quoted column and the join operator's own kind= are taken out, no bare kind may be left.
+        assertThat(kql.replace("['kind']", "").replace("join kind=", "")).doesNotContainPattern("\\bkind\\b");
     }
 
     @Test

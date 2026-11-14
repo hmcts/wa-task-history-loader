@@ -6,6 +6,9 @@ import java.time.temporal.ChronoUnit;
 
 /**
  * The Kusto queries for one half-open window [from, to), UTC.
+ *
+ * <p>{@code kind} is a Kusto keyword (as in {@code join kind=}), so the output column of that name is always
+ * written {@code ['kind']}; a bare {@code kind} there fails to parse.
  */
 public final class TelemetryQueries {
 
@@ -28,7 +31,7 @@ public final class TelemetryQueries {
         | extend task_id = extract(pat, 1, url), verb = extract(pat, 2, url)
         | where isnotempty(verb)
         | join kind=leftouter actors on operation_Id, task_id, verb
-        | project timestamp, kind = verb, task_id, duration, actor, assignee, operation_Id, itemId, itemCount
+        | project timestamp, ['kind'] = verb, task_id, duration, actor, assignee, operation_Id, itemId, itemCount
         | order by timestamp asc
         """;
 
@@ -39,10 +42,10 @@ public final class TelemetryQueries {
         | where timestamp >= t0 and timestamp < t1
         | where cloud_RoleName == "%3$s"
         | where message startswith "Mark task-id" or message startswith "Re-configure task-id"
-        | extend kind = iff(message startswith "Mark task-id", "mark", "reconfigure"),
+        | extend ['kind'] = iff(message startswith "Mark task-id", "mark", "reconfigure"),
                  task_id = extract(@"task-id ([0-9a-f-]{36})", 1, message)
         | where isnotempty(task_id)
-        | project timestamp, kind, task_id, operation_Id, itemId, itemCount
+        | project timestamp, ['kind'], task_id, operation_Id, itemId, itemCount
         | order by timestamp asc
         """;
 
