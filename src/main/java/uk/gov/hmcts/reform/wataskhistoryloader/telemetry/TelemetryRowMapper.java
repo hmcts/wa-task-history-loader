@@ -50,14 +50,12 @@ public class TelemetryRowMapper {
         if (taskId == null || itemId == null) {
             return null;
         }
-        Object duration = value(columns, row, "duration");
         Object itemCount = value(columns, row, "itemCount");
         return new TelemetryEvent(
             kind,
             itemId,
             taskId,
             parseUtc(text(columns, row, "timestamp")),
-            duration instanceof Number number ? number.doubleValue() : null,
             text(columns, row, "actor"),
             text(columns, row, "assignee"),
             text(columns, row, "operation_Id"),

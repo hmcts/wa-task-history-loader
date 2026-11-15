@@ -93,28 +93,20 @@ public class LoaderProperties {
     @Data
     public static class Calibration {
         /**
-         * Length of the intact period before the gap that typical delays and the system user are learnt from.
+         * Length of the intact period before the gap that Task Management's own user ids are learnt from.
          */
         private Duration lookback = Duration.ofDays(7);
-        private Duration defaultCreationLag = Duration.ofSeconds(10);
-        private Duration defaultCompletionLag = Duration.ofSeconds(62);
     }
 
     @Data
     public static class Planning {
         private int batchSize = 2000;
         /**
-         * Where inside a request the history time is taken to fall: 0 is its start, 1 its end.
+         * How long after an App Insights record its history row can have been stamped. A real row of the
+         * same action within this time of a record is the row that record reports, and is not rebuilt;
+         * reconfiguration log lines this close together are one reconfiguration.
          */
-        private double requestTimeFraction = 0.5;
-        /**
-         * A rebuilt row is dropped when a real row with the same action exists this close to it.
-         */
-        private Duration matchTolerance = Duration.ofSeconds(5);
-        /**
-         * Reconfiguration log lines for one task this close together count as one reconfiguration.
-         */
-        private Duration reconfigureWindow = Duration.ofSeconds(60);
+        private Duration matchTolerance = Duration.ofMinutes(1);
         /**
          * A primary row changed more recently than this may still be on its way to the replica.
          */

@@ -125,9 +125,7 @@ class PlanSettingsFactoryTest {
     void carriesThePlanningPropertiesIntoThePlanSettings() {
         properties.setAsOf(PROPERTY_AS_OF);
         LoaderProperties.Planning planning = properties.getPlanning();
-        planning.setRequestTimeFraction(0.25);
         planning.setMatchTolerance(Duration.ofSeconds(7));
-        planning.setReconfigureWindow(Duration.ofSeconds(90));
         planning.setSettlePeriod(Duration.ofMinutes(42));
         planning.setDuplicateCreationRow(false);
         planning.setIncludeWarnings(false);
@@ -136,7 +134,7 @@ class PlanSettingsFactoryTest {
         PlanSettings settings = factory.create();
 
         assertThat(settings).isEqualTo(new PlanSettings(
-            GAP_START, GAP_END, PROPERTY_AS_OF, 0.25, Duration.ofSeconds(7), Duration.ofSeconds(90),
-            Duration.ofMinutes(42), false, false, false));
+            GAP_START, GAP_END, PROPERTY_AS_OF, Duration.ofSeconds(7), Duration.ofMinutes(42), false, false,
+            false));
     }
 }

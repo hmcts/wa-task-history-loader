@@ -106,30 +106,13 @@ public final class PlanFixtures {
                               row.reconfigureRequestTime());
     }
 
-    /** Plan settings: a seven day gap, half-way request timing, two second row matching. */
+    /** Plan settings: a seven day gap, and a row is stamped at most five seconds after its record. */
     public static final class SettingsBuilder {
-        private double requestTimeFraction = 0.5;
-        private Duration matchTolerance = Duration.ofSeconds(2);
-        private Duration reconfigureWindow = Duration.ofSeconds(5);
+        private Duration matchTolerance = Duration.ofSeconds(5);
         private Duration settlePeriod = Duration.ofHours(1);
         private boolean duplicateCreationRow = true;
         private boolean includeWarnings = true;
         private boolean includeReconfiguration = true;
-
-        public SettingsBuilder requestTimeFraction(double value) {
-            this.requestTimeFraction = value;
-            return this;
-        }
-
-        public SettingsBuilder matchTolerance(Duration value) {
-            this.matchTolerance = value;
-            return this;
-        }
-
-        public SettingsBuilder reconfigureWindow(Duration value) {
-            this.reconfigureWindow = value;
-            return this;
-        }
 
         public SettingsBuilder settlePeriod(Duration value) {
             this.settlePeriod = value;
@@ -152,9 +135,8 @@ public final class PlanFixtures {
         }
 
         public PlanSettings build() {
-            return new PlanSettings(GAP_START, GAP_END, AS_OF, requestTimeFraction, matchTolerance,
-                                    reconfigureWindow, settlePeriod, duplicateCreationRow, includeWarnings,
-                                    includeReconfiguration);
+            return new PlanSettings(GAP_START, GAP_END, AS_OF, matchTolerance, settlePeriod,
+                                    duplicateCreationRow, includeWarnings, includeReconfiguration);
         }
     }
 
@@ -165,8 +147,6 @@ public final class PlanFixtures {
             ActionRules.AUTO_ASSIGN, SYSTEM_AUTO_ASSIGN,
             ActionRules.ADD_WARNING, SYSTEM_WARNING,
             ActionRules.MARK_FOR_RECONFIGURE, SYSTEM_MARK));
-        private Duration creationLag = Duration.ofSeconds(3);
-        private Duration completionLag = Duration.ofSeconds(5);
 
         public CalibrationBuilder systemUser(String action, String user) {
             systemUsers.put(action, user);
@@ -183,18 +163,8 @@ public final class PlanFixtures {
             return this;
         }
 
-        public CalibrationBuilder creationLag(Duration value) {
-            this.creationLag = value;
-            return this;
-        }
-
-        public CalibrationBuilder completionLag(Duration value) {
-            this.completionLag = value;
-            return this;
-        }
-
         public Calibration build() {
-            return new Calibration(Map.copyOf(systemUsers), creationLag, completionLag);
+            return new Calibration(Map.copyOf(systemUsers));
         }
     }
 
@@ -356,7 +326,6 @@ public final class PlanFixtures {
     public static final class EventBuilder {
         private final TelemetryKind kind;
         private LocalDateTime eventTime = ts("2026-11-05T10:00:00");
-        private Double durationMs = 0.0;
         private String actor;
         private String assignee;
 
@@ -374,16 +343,6 @@ public final class PlanFixtures {
             return this;
         }
 
-        public EventBuilder lasting(double milliseconds) {
-            this.durationMs = milliseconds;
-            return this;
-        }
-
-        public EventBuilder withoutDuration() {
-            this.durationMs = null;
-            return this;
-        }
-
         public EventBuilder by(String value) {
             this.actor = value;
             return this;
@@ -395,8 +354,8 @@ public final class PlanFixtures {
         }
 
         public TelemetryEvent build() {
-            return new TelemetryEvent(kind, kind.name() + "-" + eventTime, TASK_ID, eventTime, durationMs, actor,
-                                      assignee, "operation", 1);
+            return new TelemetryEvent(kind, kind.name() + "-" + eventTime, TASK_ID, eventTime, actor, assignee,
+                                      "operation", 1);
         }
     }
 

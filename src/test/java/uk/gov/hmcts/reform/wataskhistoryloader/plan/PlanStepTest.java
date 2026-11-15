@@ -69,7 +69,7 @@ class PlanStepTest {
 
     private void settingsAndCalibrationAreAvailable() {
         when(settingsFactory.create()).thenReturn(SETTINGS);
-        when(calibrationRepository.calibrate(any(), any(), any(), any())).thenReturn(CALIBRATION);
+        when(calibrationRepository.calibrate(any(), any())).thenReturn(CALIBRATION);
     }
 
     @Test
@@ -139,28 +139,24 @@ class PlanStepTest {
     }
 
     @Test
-    void calibratesOnTheLookbackWindowBeforeTheGapWithTheConfiguredDefaults() {
+    void calibratesOnTheLookbackWindowBeforeTheGap() {
         settingsAndCalibrationAreAvailable();
         when(planRepository.nextTaskIds("", 2)).thenReturn(List.of());
 
         step.run();
 
-        verify(calibrationRepository).calibrate(
-            GAP_START.minusDays(7), GAP_START, Duration.ofSeconds(10), Duration.ofSeconds(62));
+        verify(calibrationRepository).calibrate(GAP_START.minusDays(7), GAP_START);
     }
 
     @Test
-    void passesCustomCalibrationSettingsThrough() {
+    void calibratesOnACustomLookbackWindow() {
         settingsAndCalibrationAreAvailable();
         properties.getCalibration().setLookback(Duration.ofHours(36));
-        properties.getCalibration().setDefaultCreationLag(Duration.ofSeconds(4));
-        properties.getCalibration().setDefaultCompletionLag(Duration.ofSeconds(90));
         when(planRepository.nextTaskIds("", 2)).thenReturn(List.of());
 
         step.run();
 
-        verify(calibrationRepository).calibrate(
-            GAP_START.minusHours(36), GAP_START, Duration.ofSeconds(4), Duration.ofSeconds(90));
+        verify(calibrationRepository).calibrate(GAP_START.minusHours(36), GAP_START);
     }
 
     @Test
@@ -172,7 +168,7 @@ class PlanStepTest {
             .hasMessage("Set history-loader.gap-start");
 
         verifyNoInteractions(planRepository);
-        verify(calibrationRepository, never()).calibrate(any(), any(), any(), any());
+        verify(calibrationRepository, never()).calibrate(any(), any());
     }
 
     private void stubEvidence(List<String> taskIds) {

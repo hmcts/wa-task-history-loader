@@ -102,8 +102,8 @@ class TrialIntegrationTest {
         lost(Change.of("task-old", created, "ASSIGNED", BOB, "Claim", BOB, at("10:00:00.030")));
         replicated(Change.of("task-old", created, "COMPLETED", BOB, "Complete", BOB, at("12:30:00"))
                        .withProcess("EXUI_USER_COMPLETION"));
-        telemetry("UNCLAIM", "task-old", at("09:30:00"), 40.0, ALICE);
-        telemetry("CLAIM", "task-old", at("10:00:00"), 60.0, BOB);
+        telemetry("UNCLAIM", "task-old", at("09:30:00"), ALICE);
+        telemetry("CLAIM", "task-old", at("10:00:00"), BOB);
         lost(Change.of("task-new", at("10:00:00"), "UNASSIGNED", null, "Configure", SYSTEM_USER, at("10:00:09")));
     }
 
@@ -116,8 +116,8 @@ class TrialIntegrationTest {
         assertThat(everyRow(replica)).isEqualTo(replicaBefore);
         assertThat(actions(local, "task-old")).containsExactly("Configure", "Claim", "Unclaim", "Claim", "Complete");
         assertThat(assignments(local, "task-old")).containsExactly(
-            tuple(ALICE, timestamp("08:30:00"), timestamp("09:30:00.020")),
-            tuple(BOB, timestamp("10:00:00.030"), timestamp("12:30:00")));
+            tuple(ALICE, timestamp("08:30:00"), timestamp("09:30:00")),
+            tuple(BOB, timestamp("10:00:00"), timestamp("12:30:00")));
         assertThat(actions(local, "task-new")).containsExactly("Configure", "Configure");
         assertThat(rows(local, "tasks", "task-new")).hasSize(1);
         assertThat(rows(local, "reportable_task", "task-new")).hasSize(1);
@@ -230,10 +230,10 @@ class TrialIntegrationTest {
             .toList();
     }
 
-    private void telemetry(String kind, String taskId, LocalDateTime start, Double durationMs, String actor) {
+    private void telemetry(String kind, String taskId, LocalDateTime start, String actor) {
         work.update("insert into " + SCHEMA + ".telemetry_event"
-                        + " (kind, item_id, task_id, event_time, duration_ms, actor) values (?, ?, ?, ?, ?, ?)",
-                    kind, kind + "-" + taskId + "-" + start, taskId, Timestamp.valueOf(start), durationMs, actor);
+                        + " (kind, item_id, task_id, event_time, actor) values (?, ?, ?, ?, ?)",
+                    kind, kind + "-" + taskId + "-" + start, taskId, Timestamp.valueOf(start), actor);
     }
 
     private static LocalDateTime at(String time) {

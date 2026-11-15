@@ -1,6 +1,5 @@
 package uk.gov.hmcts.reform.wataskhistoryloader.plan;
 
-import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.Calibration;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.HistoryRow;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanSettings;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.TaskEvidence;
@@ -10,14 +9,16 @@ import uk.gov.hmcts.reform.wataskhistoryloader.telemetry.TelemetryKind;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Optional;
 
 /**
  * Puts everything known about a task into time order.
+ *
+ * <p>The timestamp of an App Insights record is taken as the time of the change it reports. Task Management
+ * stamps the history row a moment after it, so a row that is already known stands for the latest record
+ * before it that can have written it, and that record is left out.
  */
 final class Timeline {
 
@@ -25,89 +26,98 @@ final class Timeline {
         Comparator.comparing(Step::time).thenComparingInt(Step::rank);
 
     private final TaskEvidence evidence;
+    private final TaskSnapshot snapshot;
     private final Scope scope;
     private final PlanSettings settings;
-    private final Calibration calibration;
 
-    Timeline(TaskEvidence evidence, Scope scope, PlanSettings settings, Calibration calibration) {
+    Timeline(TaskEvidence evidence, Scope scope, PlanSettings settings) {
         this.evidence = evidence;
+        this.snapshot = evidence.snapshot();
         this.scope = scope;
         this.settings = settings;
-        this.calibration = calibration;
+    }
+
+    /** A history row that needs no rebuilding: one the replica has, or the primary's current row. */
+    private record KnownRow(String action, LocalDateTime time) {
     }
 
     List<Step> steps() {
-        TaskSnapshot snapshot = evidence.snapshot();
         List<Step> steps = new ArrayList<>();
+        List<KnownRow> knownRows = new ArrayList<>();
 
         for (HistoryRow row : evidence.existingRows()) {
+            knownRows.add(new KnownRow(row.action(), row.updated()));
             if (!row.updated().isBefore(scope.fillStart())) {
                 steps.add(new Step.Existing(row));
             }
         }
         if (scope.includeSnapshot()) {
+            knownRows.add(new KnownRow(snapshot.lastUpdatedAction(), snapshot.lastUpdated()));
             steps.add(new Step.Snapshot(snapshot));
         }
-
-        List<LocalDateTime> exactReconfigurations = new ArrayList<>();
-        if (settings.includeReconfiguration() && snapshot.lastReconfigurationTime() != null) {
-            // Known exactly whether or not it falls in the missing period, so its log lines are never
-            // turned into a second row.
-            exactReconfigurations.add(snapshot.lastReconfigurationTime());
-            if (!snapshotIsItsLastReconfiguration(snapshot) && scope.covers(snapshot.lastReconfigurationTime())) {
-                steps.add(new Step.LastReconfiguration(snapshot.lastReconfigurationTime()));
-            }
+        if (lastReconfigurationIsMissing(knownRows)) {
+            steps.add(new Step.LastReconfiguration(snapshot.lastReconfigurationTime()));
         }
-
-        steps.addAll(observed(exactReconfigurations));
-
+        for (TelemetryEvent event : missingChanges(knownRows)) {
+            steps.add(new Step.Observed(event));
+        }
         if (scope.absent() && !scope.snapshotIsCreation()) {
-            steps.add(creation(snapshot, steps));
+            steps.add(creation());
         }
         steps.sort(IN_TIME_ORDER);
         return steps;
     }
 
     /**
-     * Whether the primary's current row was written by the reconfiguration its last_reconfiguration_time
-     * records. Task Management takes the two timestamps a moment apart.
+     * Whether the task's latest reconfiguration, whose time the primary records exactly, fell in the missing
+     * period and left no row that is already known. Task Management takes that time and the row's own a
+     * moment apart, the row's first.
      */
-    private boolean snapshotIsItsLastReconfiguration(TaskSnapshot snapshot) {
-        return scope.includeSnapshot()
-            && ActionRules.CONFIGURE.equals(snapshot.lastUpdatedAction())
-            && within(snapshot.lastReconfigurationTime(), snapshot.lastUpdated(), settings.matchTolerance());
+    private boolean lastReconfigurationIsMissing(List<KnownRow> knownRows) {
+        LocalDateTime reconfigured = snapshot.lastReconfigurationTime();
+        return settings.includeReconfiguration()
+            && reconfigured != null
+            && scope.covers(reconfigured)
+            && knownRows.stream().noneMatch(
+                row -> ActionRules.CONFIGURE.equals(row.action()) && isNear(reconfigured, row.time()));
     }
 
-    private List<Step.Observed> observed(List<LocalDateTime> exactReconfigurations) {
-        List<Step.Observed> observed = new ArrayList<>();
+    /**
+     * The App Insights records of the changes whose rows are missing, oldest first.
+     */
+    private List<TelemetryEvent> missingChanges(List<KnownRow> knownRows) {
+        List<TelemetryEvent> records = new ArrayList<>();
         LocalDateTime lastReconfigureLine = null;
 
         List<TelemetryEvent> oldestFirst = evidence.events().stream()
+            .filter(event -> isWanted(event.kind()))
             .sorted(Comparator.comparing(TelemetryEvent::eventTime))
             .toList();
         for (TelemetryEvent event : oldestFirst) {
-            if (!isWanted(event.kind())) {
-                continue;
-            }
-            Step.Observed step = observedStep(event);
-            if (!scope.covers(step.time())) {
-                continue;
-            }
             if (event.kind() == TelemetryKind.RECONFIGURE) {
                 // Task Management logs the line twice per reconfiguration, and the primary may hold the
                 // exact time of the same one.
-                boolean repeat = lastReconfigureLine != null
-                    && within(lastReconfigureLine, step.time(), settings.reconfigureWindow());
-                boolean knownExactly = exactReconfigurations.stream()
-                    .anyMatch(exact -> within(exact, step.time(), settings.reconfigureWindow()));
+                boolean repeat = lastReconfigureLine != null && isNear(lastReconfigureLine, event.eventTime());
+                boolean knownExactly = snapshot.lastReconfigurationTime() != null
+                    && isNear(event.eventTime(), snapshot.lastReconfigurationTime());
                 if (repeat || knownExactly) {
                     continue;
                 }
-                lastReconfigureLine = step.time();
+                lastReconfigureLine = event.eventTime();
             }
-            observed.add(step);
+            records.add(event);
         }
-        return observed;
+
+        for (KnownRow row : knownRows) {
+            // Each known row accounts for one record, so two changes of a kind are still told apart.
+            records.stream()
+                .filter(event -> ActionRules.actionsWrittenBy(event.kind()).contains(row.action())
+                    && follows(event.eventTime(), row.time()))
+                .max(Comparator.comparing(TelemetryEvent::eventTime))
+                .ifPresent(records::remove);
+        }
+        records.removeIf(event -> !scope.covers(event.eventTime()));
+        return records;
     }
 
     private boolean isWanted(TelemetryKind kind) {
@@ -120,36 +130,29 @@ final class Timeline {
         };
     }
 
-    private Step.Observed observedStep(TelemetryEvent event) {
-        long durationNanos = event.durationMs() == null ? 0 : Math.round(event.durationMs() * 1_000_000);
-        LocalDateTime from = event.eventTime();
-        // A reconfiguration is logged when it starts and writes its row when it ends.
-        LocalDateTime to = event.kind() == TelemetryKind.RECONFIGURE
-            ? from.plus(settings.reconfigureWindow())
-            : from.plusNanos(durationNanos);
-        LocalDateTime time = from.plusNanos(Math.round(durationNanos * settings.requestTimeFraction()))
-            .truncatedTo(ChronoUnit.MICROS);
-        return new Step.Observed(event, time, from, to);
-    }
-
-    private Step.Creation creation(TaskSnapshot snapshot, List<Step> others) {
-        Optional<Step.Observed> initiation = evidence.events().stream()
+    /**
+     * The first row is timed by the initiation request, or by the task's created time when App Insights
+     * kept no record of that request.
+     */
+    private Step.Creation creation() {
+        return evidence.events().stream()
             .filter(event -> event.kind() == TelemetryKind.INITIATION)
-            .min(Comparator.comparing(TelemetryEvent::eventTime))
-            .map(this::observedStep);
-
-        LocalDateTime time = initiation.map(Step.Observed::time)
-            .orElseGet(() -> snapshot.created().plus(calibration.creationLag()));
-
-        // Whatever the estimate, the first row comes before everything else that happened to the task.
-        Optional<LocalDateTime> firstOther = others.stream().map(Step::time).min(Comparator.naturalOrder());
-        if (firstOther.isPresent() && !time.isBefore(firstOther.get())) {
-            time = firstOther.get().minus(1, ChronoUnit.MILLIS);
-        }
-        return new Step.Creation(time, initiation.isPresent());
+            .map(TelemetryEvent::eventTime)
+            .min(Comparator.naturalOrder())
+            .map(initiated -> new Step.Creation(initiated, true))
+            .orElseGet(() -> new Step.Creation(snapshot.created(), false));
     }
 
-    static boolean within(LocalDateTime left, LocalDateTime right, Duration tolerance) {
-        return Duration.between(left, right).abs().compareTo(tolerance) <= 0;
+    /**
+     * Whether a row stamped at {@code rowTime} can be the one a record made at {@code recordTime} reports:
+     * Task Management writes the row after the request arrives or the line is logged, never before.
+     */
+    private boolean follows(LocalDateTime recordTime, LocalDateTime rowTime) {
+        return !rowTime.isBefore(recordTime) && !rowTime.isAfter(recordTime.plus(settings.matchTolerance()));
+    }
+
+    /** Whether two times belong to one reconfiguration: its log lines, its exact time and its row. */
+    private boolean isNear(LocalDateTime one, LocalDateTime other) {
+        return Duration.between(one, other).abs().compareTo(settings.matchTolerance()) <= 0;
     }
 }

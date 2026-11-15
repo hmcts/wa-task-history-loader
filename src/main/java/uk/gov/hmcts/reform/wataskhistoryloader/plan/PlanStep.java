@@ -12,6 +12,7 @@ import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanSettings;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.TaskEvidence;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.TaskPlan;
 
+import java.time.Duration;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -78,16 +79,12 @@ public class PlanStep implements LoaderStep {
     }
 
     private Calibration calibrate(PlanSettings settings) {
-        LoaderProperties.Calibration defaults = properties.getCalibration();
+        Duration lookback = properties.getCalibration().getLookback();
 
         Calibration calibration = calibrationRepository.calibrate(
-            settings.gapStart().minus(defaults.getLookback()), settings.gapStart(),
-            defaults.getDefaultCreationLag(), defaults.getDefaultCompletionLag());
+            settings.gapStart().minus(lookback), settings.gapStart());
 
-        log.info("Calibrated on the {} before the gap: system users {}, first row {} after created,"
-                     + " termination {} after completion",
-                 defaults.getLookback(), calibration.systemUsers(), calibration.creationLag(),
-                 calibration.completionLag());
+        log.info("Calibrated on the {} before the gap: system users {}", lookback, calibration.systemUsers());
 
         return calibration;
     }

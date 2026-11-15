@@ -158,13 +158,13 @@ class HistoryPlannerTest {
     class AbsentTaskCreation {
 
         @Test
-        void first_row_is_written_twice_at_the_initiation_request_estimate() {
+        void first_row_is_written_twice_at_the_time_of_the_initiation_request() {
             TaskSnapshot snapshot = snapshot().build();
 
             TaskPlan plan = plan(evidence(snapshot).events(
-                event(INITIATION).at("2026-11-05T09:00:10").lasting(400).build()));
+                event(INITIATION).at("2026-11-05T09:00:10").build()));
 
-            PlannedRow configure = expectedRow().at("2026-11-05T09:00:10.2").action(ActionRules.CONFIGURE)
+            PlannedRow configure = expectedRow().at("2026-11-05T09:00:10").action(ActionRules.CONFIGURE)
                 .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).observed().rule("initiation-request").build();
             assertThat(plan.rows()).containsExactly(configure, configure, expectedSnapshotRow(snapshot));
             assertThat(plan.status()).isEqualTo(Status.PLANNED);
@@ -173,13 +173,13 @@ class HistoryPlannerTest {
         }
 
         @Test
-        void first_row_without_initiation_request_is_created_plus_typical_delay_and_inferred() {
+        void first_row_without_initiation_request_is_at_the_created_time_and_inferred() {
             TaskSnapshot snapshot = snapshot().build();
 
             TaskPlan plan = plan(evidence(snapshot));
 
-            PlannedRow configure = expectedRow().at("2026-11-05T09:00:03").action(ActionRules.CONFIGURE)
-                .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).inferred().rule("created-plus-typical-delay").build();
+            PlannedRow configure = expectedRow().at(CREATED).action(ActionRules.CONFIGURE)
+                .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).inferred().rule("task-created-time").build();
             assertThat(plan.rows()).containsExactly(configure, configure, expectedSnapshotRow(snapshot));
         }
 
@@ -203,34 +203,6 @@ class HistoryPlannerTest {
             assertThat(plan.rows()).extracting(PlannedRow::action, PlannedRow::snapshotRow)
                 .containsExactly(tuple(ActionRules.CONFIGURE, false),
                                  tuple(ActionRules.ADD_WARNING, true));
-        }
-
-        @Test
-        void first_row_is_moved_before_a_request_that_the_initiation_estimate_would_pass() {
-            TaskSnapshot snapshot = snapshot().state(STATE_ASSIGNED).assignee("alice").build();
-
-            TaskPlan plan = plan(evidence(snapshot).events(
-                event(INITIATION).at("2026-11-05T10:00:00").build(),
-                event(CLAIM).at("2026-11-05T09:59:00").by("alice").build()));
-
-            assertThat(plan.issues()).isEmpty();
-            assertThat(rowsBeforeSnapshot(plan)).extracting(PlannedRow::action)
-                .containsExactly(ActionRules.CONFIGURE, ActionRules.CONFIGURE, ActionRules.CLAIM);
-            assertThat(rowsBeforeSnapshot(plan).get(0).updated()).isBefore(ts("2026-11-05T09:59:00"));
-            assertThat(rowsBeforeSnapshot(plan).get(1).updated()).isEqualTo(rowsBeforeSnapshot(plan).get(0).updated());
-        }
-
-        @Test
-        void first_row_is_moved_before_a_request_that_the_typical_delay_would_pass() {
-            TaskSnapshot snapshot = snapshot().state(STATE_ASSIGNED).assignee("alice").build();
-
-            TaskPlan plan = plan(evidence(snapshot).events(
-                event(CLAIM).at("2026-11-05T09:00:01").by("alice").build()));
-
-            assertThat(plan.issues()).isEmpty();
-            assertThat(rowsBeforeSnapshot(plan)).extracting(PlannedRow::action)
-                .containsExactly(ActionRules.CONFIGURE, ActionRules.CONFIGURE, ActionRules.CLAIM);
-            assertThat(rowsBeforeSnapshot(plan).get(0).updated()).isBefore(ts("2026-11-05T09:00:01"));
         }
 
         @Test
@@ -262,9 +234,9 @@ class HistoryPlannerTest {
 
             TaskPlan plan = plan(evidence(snapshot));
 
-            PlannedRow autoAssign = expectedRow().at("2026-11-05T09:00:03").action(ActionRules.AUTO_ASSIGN)
+            PlannedRow autoAssign = expectedRow().at(CREATED).action(ActionRules.AUTO_ASSIGN)
                 .by(SYSTEM_AUTO_ASSIGN).state(STATE_ASSIGNED).assignee("alice").inferred()
-                .rule("created-plus-typical-delay").build();
+                .rule("task-created-time").build();
             assertThat(plan.rows()).containsExactly(autoAssign, autoAssign, expectedSnapshotRow(snapshot));
         }
 
@@ -293,6 +265,25 @@ class HistoryPlannerTest {
             PlannedRow unclaim = expectedRow().at("2026-11-06T10:00:00").action(ActionRules.UNCLAIM).by("alice")
                 .state(STATE_UNASSIGNED).observed().rule("unclaim-request").build();
             assertThat(plan.rows()).containsExactly(autoAssign, autoAssign, unclaim, expectedSnapshotRow(snapshot));
+        }
+
+        @ParameterizedTest(name = "unclaim request kept by App Insights: {0}")
+        @CsvSource({"true", "false"})
+        void first_assignee_is_the_user_of_an_unclaim_that_is_the_primarys_current_row(boolean requestKept) {
+            TaskSnapshot snapshot = snapshot().autoAssigned(true).lastUpdated("2026-11-06T10:00:00.03")
+                .lastUpdatedAction(ActionRules.UNCLAIM).lastUpdatedBy("alice").build();
+            EvidenceBuilder evidence = evidence(snapshot);
+            if (requestKept) {
+                evidence.events(event(UNCLAIM).at("2026-11-06T10:00:00").by("alice").build());
+            }
+
+            TaskPlan plan = plan(evidence);
+
+            PlannedRow autoAssign = expectedRow().at(CREATED).action(ActionRules.AUTO_ASSIGN)
+                .by(SYSTEM_AUTO_ASSIGN).state(STATE_ASSIGNED).assignee("alice").inferred()
+                .rule("task-created-time").build();
+            assertThat(plan.rows()).containsExactly(autoAssign, autoAssign, expectedSnapshotRow(snapshot));
+            assertThat(plan.issues()).isEmpty();
         }
 
         @Test
@@ -421,8 +412,8 @@ class HistoryPlannerTest {
 
             assertThat(plan.rows()).extracting(PlannedRow::action, PlannedRow::snapshotRow, PlannedRow::updated)
                 .containsExactly(
-                    tuple(ActionRules.CONFIGURE, false, ts("2026-11-05T09:00:03")),
-                    tuple(ActionRules.CONFIGURE, false, ts("2026-11-05T09:00:03")),
+                    tuple(ActionRules.CONFIGURE, false, ts(CREATED)),
+                    tuple(ActionRules.CONFIGURE, false, ts(CREATED)),
                     tuple(ActionRules.CONFIGURE, true, ts("2026-11-06T10:00:01")));
         }
     }
@@ -532,47 +523,6 @@ class HistoryPlannerTest {
 
             assertThat(plan.issues()).isEmpty();
             assertThat(plan.rows()).extracting(PlannedRow::updatedBy).containsExactly("carol");
-        }
-
-        @Test
-        void present_task_event_is_judged_by_its_estimated_time_not_its_start() {
-            TaskPlan plan = plan(presentTask(null, "dave").events(
-                event(CLAIM).at(GAP_END.minusNanos(100_000_000)).lasting(1000).by("bob").build(),
-                event(CLAIM).at(GAP_START.minusNanos(100_000_000)).lasting(1000).by("carol").build()));
-
-            assertThat(plan.rows()).extracting(PlannedRow::updatedBy).containsExactly("carol");
-        }
-    }
-
-    // ---------------------------------------------------------------- request time estimate
-
-    @Nested
-    class RequestTimeEstimate {
-
-        @ParameterizedTest(name = "fraction {0} of 400 ms")
-        @CsvSource({"0.0, 2026-11-04T10:00:00", "0.25, 2026-11-04T10:00:00.1", "0.5, 2026-11-04T10:00:00.2",
-            "1.0, 2026-11-04T10:00:00.4"})
-        void is_the_start_plus_the_configured_fraction_of_the_duration(double fraction, String expected) {
-            TaskPlan plan = plan(settings().requestTimeFraction(fraction), presentTask(null, "alice").events(
-                event(CLAIM).at(T1).lasting(400).by("alice").build()));
-
-            assertThat(plan.rows()).extracting(PlannedRow::updated).containsExactly(ts(expected));
-        }
-
-        @Test
-        void is_truncated_to_microseconds() {
-            TaskPlan plan = plan(presentTask(null, "alice").events(
-                event(CLAIM).at(T1).lasting(3.0005).by("alice").build()));
-
-            assertThat(plan.rows()).extracting(PlannedRow::updated).containsExactly(ts("2026-11-04T10:00:00.0015"));
-        }
-
-        @Test
-        void is_the_start_for_a_log_line_without_a_duration() {
-            TaskPlan plan = plan(presentTask(null, "alice").events(
-                event(CLAIM).at(T1).withoutDuration().by("alice").build()));
-
-            assertThat(plan.rows()).extracting(PlannedRow::updated).containsExactly(ts(T1));
         }
     }
 
@@ -1090,7 +1040,7 @@ class HistoryPlannerTest {
         }
 
         @Test
-        void two_reconfigure_lines_within_the_window_are_one_reconfiguration() {
+        void two_reconfigure_lines_within_the_tolerance_are_one_reconfiguration() {
             TaskPlan plan = plan(presentTask("alice", "alice").events(
                 event(RECONFIGURE).at(T1).build(),
                 event(RECONFIGURE).at("2026-11-04T10:00:03").build()));
@@ -1100,7 +1050,7 @@ class HistoryPlannerTest {
         }
 
         @Test
-        void two_reconfigure_lines_exactly_one_window_apart_are_one_reconfiguration() {
+        void two_reconfigure_lines_exactly_one_tolerance_apart_are_one_reconfiguration() {
             TaskPlan plan = plan(presentTask("alice", "alice").events(
                 event(RECONFIGURE).at(T1).build(),
                 event(RECONFIGURE).at("2026-11-04T10:00:05").build()));
@@ -1109,7 +1059,7 @@ class HistoryPlannerTest {
         }
 
         @Test
-        void reconfigure_lines_further_apart_than_the_window_are_two_reconfigurations() {
+        void reconfigure_lines_further_apart_than_the_tolerance_are_two_reconfigurations() {
             TaskPlan plan = plan(presentTask("alice", "alice").events(
                 event(RECONFIGURE).at(T1).build(),
                 event(RECONFIGURE).at("2026-11-04T10:00:06").build()));
@@ -1119,12 +1069,12 @@ class HistoryPlannerTest {
         }
 
         @Test
-        void given_a_reconfigure_line_near_the_primarys_last_reconfiguration_is_replaced_by_the_exact_time() {
+        void given_a_reconfigure_line_just_before_the_primarys_last_reconfiguration_is_replaced_by_the_exact_time() {
             TaskSnapshot snapshot = snapshot().created("2026-11-01T09:00:00").lastUpdated("2026-11-08T12:00:00")
                 .reconfiguredAt("2026-11-05T10:00:00").build();
 
             TaskPlan plan = plan(evidence(snapshot).onReplica(BASE_TIME).rows(baseRow(null)).events(
-                event(RECONFIGURE).at("2026-11-05T10:00:02").build()));
+                event(RECONFIGURE).at("2026-11-05T09:59:58").build()));
 
             PlannedRow exact = expectedRow().at("2026-11-05T10:00:00").action(ActionRules.CONFIGURE)
                 .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).reconfiguredAt("2026-11-05T10:00:00").exact()
@@ -1191,6 +1141,34 @@ class HistoryPlannerTest {
         }
 
         @Test
+        void given_a_snapshot_row_stamped_just_before_its_reconfiguration_time_is_not_planned_twice() {
+            TaskSnapshot snapshot = snapshot().created("2026-11-01T09:00:00").lastUpdated("2026-11-05T10:00:00.995")
+                .lastUpdatedAction(ActionRules.CONFIGURE).lastUpdatedBy(SYSTEM_CONFIGURE)
+                .reconfiguredAt("2026-11-05T10:00:01").build();
+
+            TaskPlan plan = plan(evidence(snapshot).onReplica(BASE_TIME).rows(baseRow(null)).events(
+                event(RECONFIGURE).at("2026-11-05T10:00:00").build(),
+                event(RECONFIGURE).at("2026-11-05T10:00:00.005").build()));
+
+            assertThat(plan.rows()).containsExactly(expectedSnapshotRow(snapshot));
+            assertThat(plan.issues()).isEmpty();
+        }
+
+        @Test
+        void given_a_replica_row_stamped_just_before_the_last_reconfiguration_time_is_not_planned_again() {
+            HistoryRow reconfigured = historyRow().id(BASE_ID + 1).updated("2026-11-05T10:00:00.995")
+                .action(ActionRules.CONFIGURE).by(SYSTEM_CONFIGURE).reconfiguredAt("2026-11-05T10:00:01").build();
+            HistoryRow tail = historyRow().id(BASE_ID + 2).updated(TAIL_TIME).action(ActionRules.ADD_WARNING)
+                .by(SYSTEM_WARNING).reconfiguredAt("2026-11-05T10:00:01").build();
+            TaskSnapshot snapshot = snapshot().created("2026-11-01T09:00:00").lastUpdated(TAIL_TIME)
+                .reconfiguredAt("2026-11-05T10:00:01").build();
+
+            TaskPlan plan = plan(evidence(snapshot).onReplica().rows(baseRow(null), reconfigured, tail));
+
+            assertThat(plan.rows()).isEmpty();
+        }
+
+        @Test
         void reconfiguration_can_be_switched_off() {
             TaskSnapshot snapshot = snapshot().created("2026-11-01T09:00:00").lastUpdated("2026-11-08T12:00:00")
                 .reconfiguredAt("2026-11-05T10:00:00").build();
@@ -1231,28 +1209,30 @@ class HistoryPlannerTest {
         }
 
         @Test
-        void given_a_request_whose_span_contains_a_real_row_with_the_same_action_is_not_planned() {
+        void given_a_real_row_with_the_same_action_just_after_a_request_the_request_is_not_planned() {
             TaskPlan plan = plan(taskWithRealRows(realClaim(5, "2026-11-04T10:00:00.5", "bob")).events(
-                event(CLAIM).at(T1).lasting(1000).by("bob").build()));
+                event(CLAIM).at(T1).by("bob").build()));
 
             assertThat(plan.rows()).isEmpty();
+            assertThat(plan.issues()).isEmpty();
             assertThat(plan.status()).isEqualTo(Status.NOTHING_TO_DO);
         }
 
         @ParameterizedTest(name = "real row at {0}")
-        @CsvSource({"2026-11-04T09:59:58", "2026-11-04T10:00:03"})
-        void given_a_real_row_exactly_one_tolerance_outside_the_span_still_matches(String rowTime) {
+        @CsvSource({"2026-11-04T10:00:00", "2026-11-04T10:00:05"})
+        void given_a_real_row_at_the_request_time_or_exactly_one_tolerance_after_it_still_matches(String rowTime) {
             TaskPlan plan = plan(taskWithRealRows(realClaim(5, rowTime, "bob")).events(
-                event(CLAIM).at(T1).lasting(1000).by("bob").build()));
+                event(CLAIM).at(T1).by("bob").build()));
 
             assertThat(plan.rows()).isEmpty();
         }
 
         @ParameterizedTest(name = "real row at {0}")
-        @CsvSource({"2026-11-04T09:59:57.999", "2026-11-04T10:00:03.001"})
-        void given_a_real_row_further_than_one_tolerance_outside_the_span_is_not_the_request(String rowTime) {
+        @CsvSource({"2026-11-04T09:59:59.999", "2026-11-04T10:00:05.001"})
+        void given_a_real_row_before_the_request_or_more_than_one_tolerance_after_it_is_not_the_request(
+            String rowTime) {
             TaskPlan plan = plan(taskWithRealRows(realClaim(5, rowTime, "bob")).events(
-                event(CLAIM).at(T1).lasting(1000).by("bob").build()));
+                event(CLAIM).at(T1).by("bob").build()));
 
             assertThat(plan.rows()).extracting(PlannedRow::action).containsExactly(ActionRules.CLAIM);
         }
@@ -1263,18 +1243,18 @@ class HistoryPlannerTest {
                 .by("bob").state(STATE_UNASSIGNED).build();
 
             TaskPlan plan = plan(taskWithRealRows(unclaim).events(
-                event(CLAIM).at(T1).lasting(1000).by("bob").build()));
+                event(CLAIM).at(T1).by("bob").build()));
 
             assertThat(plan.rows()).extracting(PlannedRow::action).containsExactly(ActionRules.CLAIM);
         }
 
         @Test
-        void each_real_row_absorbs_only_one_request() {
-            TaskPlan plan = plan(taskWithRealRows(realClaim(5, "2026-11-04T10:00:00.5", "bob")).events(
-                event(CLAIM).at(T1).lasting(1000).by("bob").build(),
-                event(CLAIM).at("2026-11-04T10:00:00.2").lasting(1000).by("bob").build()));
+        void given_two_requests_before_a_real_row_the_row_stands_for_the_later_one() {
+            TaskPlan plan = plan(taskWithRealRows(realClaim(5, "2026-11-04T10:00:03.5", "bob")).events(
+                event(CLAIM).at(T1).by("bob").build(),
+                event(CLAIM).at("2026-11-04T10:00:03").by("bob").build()));
 
-            assertThat(plan.rows()).hasSize(1);
+            assertThat(plan.rows()).extracting(PlannedRow::updated).containsExactly(ts(T1));
         }
 
         @Test
@@ -1282,73 +1262,60 @@ class HistoryPlannerTest {
             TaskPlan plan = plan(taskWithRealRows(
                 realClaim(5, "2026-11-04T10:00:00.5", "bob"),
                 realClaim(6, "2026-11-04T10:00:00.6", "bob")).events(
-                event(CLAIM).at(T1).lasting(1000).by("bob").build(),
-                event(CLAIM).at("2026-11-04T10:00:00.2").lasting(1000).by("bob").build()));
+                event(CLAIM).at(T1).by("bob").build(),
+                event(CLAIM).at("2026-11-04T10:00:00.2").by("bob").build()));
 
             assertThat(plan.rows()).isEmpty();
         }
 
         @Test
-        void given_a_request_matching_the_snapshot_row_is_not_planned_again_when_it_is_estimated_before_it() {
+        void given_a_real_row_after_the_gap_stands_for_its_own_request_not_for_one_inside_the_gap() {
+            HistoryRow claimedAfterTheGap = realClaim(5, "2026-11-10T09:00:01.2", "bob");
+
+            TaskPlan plan = plan(evidence(snapshotOf(claimedAfterTheGap)).onReplica()
+                                     .rows(baseRow(null), claimedAfterTheGap).events(
+                                         event(CLAIM).at(GAP_END.minusSeconds(2)).by("alice").build(),
+                                         event(CLAIM).at(GAP_END.plusSeconds(1)).by("bob").build()));
+
+            assertThat(plan.rows()).extracting(PlannedRow::updated, PlannedRow::updatedBy)
+                .containsExactly(tuple(GAP_END.minusSeconds(2), "alice"));
+        }
+
+        @Test
+        void given_a_request_just_before_the_snapshot_row_is_that_row_and_is_not_planned_again() {
             TaskSnapshot snapshot = snapshot().created("2026-11-01T09:00:00").state(STATE_COMPLETED)
                 .assignee("alice").lastUpdated("2026-11-05T10:00:00.4").lastUpdatedAction(ActionRules.COMPLETE)
                 .lastUpdatedBy("alice").build();
 
             TaskPlan plan = plan(evidence(snapshot).onReplica(BASE_TIME).rows(baseRow("alice")).events(
-                event(COMPLETE).at("2026-11-05T10:00:00").lasting(200).by("alice").build()));
+                event(COMPLETE).at("2026-11-05T10:00:00").by("alice").build()));
 
             assertThat(plan.rows()).containsExactly(expectedSnapshotRow(snapshot));
             assertThat(plan.issues()).isEmpty();
         }
 
         @Test
-        void given_a_request_matching_the_snapshot_row_is_not_reported_when_it_is_estimated_after_it() {
-            TaskSnapshot snapshot = snapshot().created("2026-11-01T09:00:00").state(STATE_COMPLETED)
-                .assignee("alice").lastUpdated("2026-11-05T10:00:00.4").lastUpdatedAction(ActionRules.COMPLETE)
-                .lastUpdatedBy("alice").build();
-
-            TaskPlan plan = plan(evidence(snapshot).onReplica(BASE_TIME).rows(baseRow("alice")).events(
-                event(COMPLETE).at("2026-11-05T10:00:00").lasting(1000).by("alice").build()));
-
-            assertThat(plan.rows()).containsExactly(expectedSnapshotRow(snapshot));
-            assertThat(plan.issues()).isEmpty();
-        }
-
-        @Test
-        void given_a_complete_request_estimated_after_its_real_complete_row_nothing_is_planned_or_reported() {
-            HistoryRow complete = historyRow().id(5).updated(T1).action(ActionRules.COMPLETE).by("alice")
-                .state(STATE_COMPLETED).assignee("alice").build();
+        void given_a_complete_request_with_its_real_complete_row_nothing_is_planned_or_reported() {
+            HistoryRow complete = historyRow().id(5).updated("2026-11-04T10:00:00.4").action(ActionRules.COMPLETE)
+                .by("alice").state(STATE_COMPLETED).assignee("alice").build();
             HistoryRow tail = terminateRow("alice", "completed", COMPLETION_PROCESS);
 
             TaskPlan plan = plan(evidence(snapshotOf(tail)).onReplica().rows(baseRow("alice"), complete, tail)
-                                     .events(event(COMPLETE).at(T1).lasting(2000).by("alice").build()));
+                                     .events(event(COMPLETE).at(T1).by("alice").build()));
 
             assertThat(plan.rows()).isEmpty();
             assertThat(plan.issues()).isEmpty();
         }
 
         @Test
-        void given_an_assign_request_estimated_after_its_real_row_nothing_is_planned_or_reported() {
-            HistoryRow claim = historyRow().id(5).updated(T1).action(ActionRules.CLAIM).by("bob")
-                .state(STATE_ASSIGNED).assignee("bob").build();
+        void given_an_assign_request_with_the_real_row_it_wrote_nothing_is_planned_or_reported() {
+            HistoryRow claim = historyRow().id(5).updated("2026-11-04T10:00:00.1").action(ActionRules.CLAIM)
+                .by("bob").state(STATE_ASSIGNED).assignee("bob").build();
             HistoryRow tail = tailRow("bob");
 
             TaskPlan plan = plan(evidence(snapshotOf(tail)).onReplica().rows(baseRow(null), claim, tail)
-                                     .events(event(ASSIGN).at(T1).lasting(2000).by("bob").assignedTo("bob")
+                                     .events(event(ASSIGN).at(T1).by("bob").assignedTo("bob")
                                                  .build()));
-
-            assertThat(plan.rows()).isEmpty();
-            assertThat(plan.issues()).isEmpty();
-        }
-
-        @Test
-        void given_a_claim_request_estimated_after_its_real_row_nothing_is_planned_or_reported() {
-            HistoryRow claim = historyRow().id(5).updated(T1).action(ActionRules.CLAIM).by("bob")
-                .state(STATE_ASSIGNED).assignee("bob").build();
-            HistoryRow tail = tailRow("bob");
-
-            TaskPlan plan = plan(evidence(snapshotOf(tail)).onReplica().rows(baseRow(null), claim, tail)
-                                     .events(event(CLAIM).at(T1).lasting(2000).by("bob").build()));
 
             assertThat(plan.rows()).isEmpty();
             assertThat(plan.issues()).isEmpty();
@@ -1530,12 +1497,12 @@ class HistoryPlannerTest {
         }
 
         @Test
-        void given_a_missing_complete_row_is_written_the_typical_delay_before_the_termination() {
+        void given_a_missing_complete_row_is_written_a_minute_before_the_termination() {
             TaskSnapshot snapshot = terminatedSnapshot("alice", "completed");
 
             TaskPlan plan = plan(presentAssignedTo(snapshot, "alice"));
 
-            PlannedRow complete = fromBase().at("2026-11-06T11:59:55").action(ActionRules.COMPLETE)
+            PlannedRow complete = fromBase().at("2026-11-06T11:59:00").action(ActionRules.COMPLETE)
                 .by("alice").state(STATE_COMPLETED).assignee("alice").terminationProcess(COMPLETION_PROCESS)
                 .inferred().rule("complete-before-terminate").build();
             assertThat(plan.rows()).containsExactly(complete, expectedSnapshotRow(snapshot));
@@ -1543,7 +1510,7 @@ class HistoryPlannerTest {
         }
 
         @Test
-        void the_complete_row_is_the_midpoint_when_the_typical_delay_would_not_be_after_the_previous_step() {
+        void the_complete_row_is_the_midpoint_when_a_minute_earlier_would_not_be_after_the_previous_step() {
             TaskSnapshot snapshot = terminatedSnapshot("alice", "completed");
 
             TaskPlan plan = plan(presentAssignedTo(snapshot, "alice").events(
@@ -1610,7 +1577,7 @@ class HistoryPlannerTest {
             TaskPlan plan = plan(evidence(snapshot).onReplica().rows(baseRow("alice"), terminate));
 
             assertThat(plan.rows()).containsExactly(
-                fromBase().at("2026-11-06T11:59:55").action(ActionRules.COMPLETE).by("alice")
+                fromBase().at("2026-11-06T11:59:00").action(ActionRules.COMPLETE).by("alice")
                     .state(STATE_COMPLETED).assignee("alice").terminationProcess(COMPLETION_PROCESS).inferred()
                     .rule("complete-before-terminate").build());
             assertThat(plan.syncTaskRow()).isFalse();
@@ -1626,9 +1593,9 @@ class HistoryPlannerTest {
 
             assertThat(rowsBeforeSnapshot(plan)).extracting(PlannedRow::action, PlannedRow::updated)
                 .containsExactly(
-                    tuple(ActionRules.CONFIGURE, ts("2026-11-05T09:00:03")),
-                    tuple(ActionRules.CONFIGURE, ts("2026-11-05T09:00:03")),
-                    tuple(ActionRules.COMPLETE, ts("2026-11-11T07:59:55")));
+                    tuple(ActionRules.CONFIGURE, ts(CREATED)),
+                    tuple(ActionRules.CONFIGURE, ts(CREATED)),
+                    tuple(ActionRules.COMPLETE, ts("2026-11-11T07:59:00")));
         }
     }
 
@@ -1720,20 +1687,20 @@ class HistoryPlannerTest {
 
         private EvidenceBuilder storyA() {
             return evidence(terminatedAsCompleted).events(
-                event(INITIATION).at("2026-11-05T09:00:10").lasting(400).build(),
-                event(CLAIM).at("2026-11-05T10:00:00").lasting(100).by("user-u").build(),
-                event(COMPLETE).at("2026-11-05T11:00:00").lasting(200).by("user-u").build());
+                event(INITIATION).at("2026-11-05T09:00:10").build(),
+                event(CLAIM).at("2026-11-05T10:00:00").by("user-u").build(),
+                event(COMPLETE).at("2026-11-05T11:00:00").by("user-u").build());
         }
 
         @Test
         void story_a_absent_task_with_initiation_claim_complete_and_terminate() {
             TaskPlan plan = plan(storyA());
 
-            PlannedRow configure = expectedRow().at("2026-11-05T09:00:10.2").action(ActionRules.CONFIGURE)
+            PlannedRow configure = expectedRow().at("2026-11-05T09:00:10").action(ActionRules.CONFIGURE)
                 .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).observed().rule("initiation-request").build();
-            PlannedRow claim = expectedRow().at("2026-11-05T10:00:00.05").action(ActionRules.CLAIM).by("user-u")
+            PlannedRow claim = expectedRow().at("2026-11-05T10:00:00").action(ActionRules.CLAIM).by("user-u")
                 .state(STATE_ASSIGNED).assignee("user-u").observed().rule("claim-request").build();
-            PlannedRow complete = expectedRow().at("2026-11-05T11:00:00.1").action(ActionRules.COMPLETE)
+            PlannedRow complete = expectedRow().at("2026-11-05T11:00:00").action(ActionRules.COMPLETE)
                 .by("user-u").state(STATE_COMPLETED).assignee("user-u").terminationProcess(COMPLETION_PROCESS)
                 .observed().rule("complete-request").build();
             assertThat(plan.rows()).containsExactly(configure, configure, claim, complete,
@@ -1749,12 +1716,12 @@ class HistoryPlannerTest {
         @Test
         void story_b_absent_task_whose_claim_request_was_sampled_out_still_shows_the_assignee_on_complete() {
             TaskPlan plan = plan(evidence(terminatedAsCompleted).events(
-                event(INITIATION).at("2026-11-05T09:00:10").lasting(400).build(),
-                event(COMPLETE).at("2026-11-05T11:00:00").lasting(200).by("user-u").build()));
+                event(INITIATION).at("2026-11-05T09:00:10").build(),
+                event(COMPLETE).at("2026-11-05T11:00:00").by("user-u").build()));
 
-            PlannedRow configure = expectedRow().at("2026-11-05T09:00:10.2").action(ActionRules.CONFIGURE)
+            PlannedRow configure = expectedRow().at("2026-11-05T09:00:10").action(ActionRules.CONFIGURE)
                 .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).observed().rule("initiation-request").build();
-            PlannedRow complete = expectedRow().at("2026-11-05T11:00:00.1").action(ActionRules.COMPLETE)
+            PlannedRow complete = expectedRow().at("2026-11-05T11:00:00").action(ActionRules.COMPLETE)
                 .by("user-u").state(STATE_COMPLETED).assignee("user-u").terminationProcess(COMPLETION_PROCESS)
                 .observed().rule("complete-request").build();
             assertThat(plan.rows()).containsExactly(configure, configure, complete,
@@ -1767,9 +1734,9 @@ class HistoryPlannerTest {
         void story_c_absent_task_with_nothing_in_app_insights_is_rebuilt_from_rules() {
             TaskPlan plan = plan(evidence(terminatedAsCompleted));
 
-            PlannedRow configure = expectedRow().at("2026-11-05T09:00:03").action(ActionRules.CONFIGURE)
-                .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).inferred().rule("created-plus-typical-delay").build();
-            PlannedRow complete = expectedRow().at("2026-11-05T11:00:00").action(ActionRules.COMPLETE)
+            PlannedRow configure = expectedRow().at(CREATED).action(ActionRules.CONFIGURE)
+                .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).inferred().rule("task-created-time").build();
+            PlannedRow complete = expectedRow().at("2026-11-05T10:59:05").action(ActionRules.COMPLETE)
                 .by("user-u").state(STATE_COMPLETED).assignee("user-u").terminationProcess(COMPLETION_PROCESS)
                 .inferred().rule("complete-before-terminate").build();
             assertThat(plan.rows()).containsExactly(configure, configure, complete,
@@ -1783,14 +1750,14 @@ class HistoryPlannerTest {
         @Test
         void story_d_present_task_unclaimed_and_reclaimed_by_another_user_inside_the_gap() {
             TaskPlan plan = plan(presentTask("user-a", "user-b").events(
-                event(UNCLAIM).at(T1).lasting(100).by("user-a").build(),
-                event(CLAIM).at(T2).lasting(200).by("user-b").build(),
+                event(UNCLAIM).at(T1).by("user-a").build(),
+                event(CLAIM).at(T2).by("user-b").build(),
                 event(CLAIM).at("2026-11-10T09:20:00").by("user-c").build(),
                 event(COMPLETE).at("2026-11-10T09:25:00").by("user-b").build()));
 
-            PlannedRow unclaim = fromBase().at("2026-11-04T10:00:00.05").action(ActionRules.UNCLAIM)
+            PlannedRow unclaim = fromBase().at(T1).action(ActionRules.UNCLAIM)
                 .by("user-a").state(STATE_UNASSIGNED).observed().rule("unclaim-request").build();
-            PlannedRow claim = fromBase().at("2026-11-04T11:00:00.1").action(ActionRules.CLAIM)
+            PlannedRow claim = fromBase().at(T2).action(ActionRules.CLAIM)
                 .by("user-b").state(STATE_ASSIGNED).assignee("user-b").observed().rule("claim-request").build();
             assertThat(plan.rows()).containsExactly(unclaim, claim);
             assertThat(plan.issues()).isEmpty();
@@ -1805,9 +1772,9 @@ class HistoryPlannerTest {
                 .terminated("completed", COMPLETION_PROCESS).assignee("user-u").build();
 
             TaskPlan plan = plan(evidence(snapshot).onReplica(BASE_TIME).rows(baseRow("user-u")).events(
-                event(COMPLETE).at("2026-11-06T11:59:58").lasting(1000).by("user-u").build()));
+                event(COMPLETE).at("2026-11-06T11:59:58").by("user-u").build()));
 
-            PlannedRow complete = fromBase().at("2026-11-06T11:59:58.5").action(ActionRules.COMPLETE)
+            PlannedRow complete = fromBase().at("2026-11-06T11:59:58").action(ActionRules.COMPLETE)
                 .by("user-u").state(STATE_COMPLETED).assignee("user-u").terminationProcess(COMPLETION_PROCESS)
                 .observed().rule("complete-request").build();
             assertThat(plan.rows()).containsExactly(complete, expectedSnapshotRow(snapshot));

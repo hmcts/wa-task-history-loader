@@ -95,9 +95,9 @@ class RestoreIntegrationTest {
                  .withProcess("EXUI_USER_COMPLETION"));
         lost(Change.of("task-new", created, "TERMINATED", ALICE, "Terminate", SYSTEM_USER, at("10:31:02"))
                  .terminated("completed", "EXUI_USER_COMPLETION"));
-        telemetry("INITIATION", "task-new", at("10:00:08"), 2000.0, null, null);
-        telemetry("CLAIM", "task-new", at("10:10:00"), 100.0, ALICE, null);
-        telemetry("COMPLETE", "task-new", at("10:30:00"), 200.0, ALICE, null);
+        telemetry("INITIATION", "task-new", at("10:00:08"), null, null);
+        telemetry("CLAIM", "task-new", at("10:10:00"), ALICE, null);
+        telemetry("COMPLETE", "task-new", at("10:30:00"), ALICE, null);
 
         snapshotStep.run();
         planStep.run();
@@ -108,10 +108,10 @@ class RestoreIntegrationTest {
             .extracting(row -> row.get("update_action"), row -> row.get("state"), row -> row.get("assignee"),
                         row -> row.get("updated_by"), row -> row.get("updated"))
             .containsExactly(
-                tuple("Configure", "UNASSIGNED", null, SYSTEM_USER, timestamp("10:00:09")),
-                tuple("Configure", "UNASSIGNED", null, SYSTEM_USER, timestamp("10:00:09")),
-                tuple("Claim", "ASSIGNED", ALICE, ALICE, timestamp("10:10:00.050")),
-                tuple("Complete", "COMPLETED", ALICE, ALICE, timestamp("10:30:00.100")),
+                tuple("Configure", "UNASSIGNED", null, SYSTEM_USER, timestamp("10:00:08")),
+                tuple("Configure", "UNASSIGNED", null, SYSTEM_USER, timestamp("10:00:08")),
+                tuple("Claim", "ASSIGNED", ALICE, ALICE, timestamp("10:10:00")),
+                tuple("Complete", "COMPLETED", ALICE, ALICE, timestamp("10:30:00")),
                 tuple("Terminate", "TERMINATED", ALICE, SYSTEM_USER, timestamp("10:31:02")));
         assertThat(history("task-new"))
             .extracting(row -> row.get("termination_reason"), row -> row.get("termination_process"))
@@ -128,7 +128,7 @@ class RestoreIntegrationTest {
             .containsEntry("final_state_label", "COMPLETED")
             .containsEntry("outcome", "Completed")
             .containsEntry("agent_name", ALICE)
-            .containsEntry("first_assigned_date_time", timestamp("10:10:00.050"))
+            .containsEntry("first_assigned_date_time", timestamp("10:10:00"))
             .containsEntry("number_of_reassignments", 0);
 
         assertThat(replica.queryForList("""
@@ -136,7 +136,7 @@ class RestoreIntegrationTest {
             from cft_task_db.task_assignments where task_id = 'task-new'"""))
             .extracting(row -> row.get("assignee"), row -> row.get("assignment_start"),
                         row -> row.get("assignment_end"), row -> row.get("assignment_end_reason"))
-            .containsExactly(tuple(ALICE, timestamp("10:10:00.050"), timestamp("10:30:00.100"), "COMPLETED"));
+            .containsExactly(tuple(ALICE, timestamp("10:10:00"), timestamp("10:30:00"), "COMPLETED"));
     }
 
     @Test
@@ -163,7 +163,7 @@ class RestoreIntegrationTest {
         replicated(Change.of("task-old", created, "UNASSIGNED", null, "Configure", SYSTEM_USER, at("08:00:10")));
         lost(Change.of("task-old", created, "ASSIGNED", ALICE, "Claim", ALICE, at("10:00:00.030")));
         lost(Change.of("task-new", at("10:00:00"), "UNASSIGNED", null, "Configure", SYSTEM_USER, at("10:00:09")));
-        telemetry("CLAIM", "task-old", at("10:00:00"), 60.0, ALICE, null);
+        telemetry("CLAIM", "task-old", at("10:00:00"), ALICE, null);
 
         snapshotStep.run();
         planStep.run();
@@ -184,8 +184,8 @@ class RestoreIntegrationTest {
         lost(Change.of("task-old", created, "ASSIGNED", BOB, "Claim", BOB, at("10:00:00.030")));
         replicated(Change.of("task-old", created, "COMPLETED", BOB, "Complete", BOB, at("12:30:00"))
                        .withProcess("EXUI_USER_COMPLETION"));
-        telemetry("UNCLAIM", "task-old", at("09:30:00"), 40.0, ALICE, null);
-        telemetry("CLAIM", "task-old", at("10:00:00"), 60.0, BOB, null);
+        telemetry("UNCLAIM", "task-old", at("09:30:00"), ALICE, null);
+        telemetry("CLAIM", "task-old", at("10:00:00"), BOB, null);
         // Without the gap rows the replica believes Alice held the task until Bob completed it.
         assertThat(assignments("task-old")).containsExactly(tuple(ALICE, timestamp("08:30:00"), timestamp("12:30:00")));
 
@@ -198,12 +198,12 @@ class RestoreIntegrationTest {
             .containsExactly(
                 tuple("Configure", null, timestamp("08:00:10")),
                 tuple("Claim", ALICE, timestamp("08:30:00")),
-                tuple("Unclaim", null, timestamp("09:30:00.020")),
-                tuple("Claim", BOB, timestamp("10:00:00.030")),
+                tuple("Unclaim", null, timestamp("09:30:00")),
+                tuple("Claim", BOB, timestamp("10:00:00")),
                 tuple("Complete", BOB, timestamp("12:30:00")));
         assertThat(assignments("task-old")).containsExactly(
-            tuple(ALICE, timestamp("08:30:00"), timestamp("09:30:00.020")),
-            tuple(BOB, timestamp("10:00:00.030"), timestamp("12:30:00")));
+            tuple(ALICE, timestamp("08:30:00"), timestamp("09:30:00")),
+            tuple(BOB, timestamp("10:00:00"), timestamp("12:30:00")));
         assertThat(replica.queryForObject(
             "select number_of_reassignments from cft_task_db.reportable_task where task_id = 'task-old'",
             Integer.class)).isEqualTo(1);
@@ -236,7 +236,7 @@ class RestoreIntegrationTest {
             .containsExactly(
                 tuple("Configure", "UNASSIGNED", SYSTEM_USER, timestamp("08:00:10")),
                 tuple("Claim", "ASSIGNED", ALICE, timestamp("08:10:00")),
-                tuple("Complete", "COMPLETED", ALICE, timestamp("09:59:58")),
+                tuple("Complete", "COMPLETED", ALICE, timestamp("10:00:00")),
                 tuple("Terminate", "TERMINATED", SYSTEM_USER, timestamp("10:01:00")));
         assertThat(replica.queryForObject("select state from cft_task_db.tasks where task_id = 'task-stale'",
                                           String.class)).isEqualTo("TERMINATED");
@@ -250,7 +250,7 @@ class RestoreIntegrationTest {
         LocalDateTime created = at("10:00:00");
         lost(Change.of("task-new", created, "UNASSIGNED", null, "Configure", SYSTEM_USER, at("10:00:09")));
         lost(Change.of("task-new", created, "ASSIGNED", ALICE, "Claim", ALICE, at("10:10:00.050")));
-        telemetry("CLAIM", "task-new", at("10:10:00"), 100.0, ALICE, null);
+        telemetry("CLAIM", "task-new", at("10:10:00"), ALICE, null);
         restore();
         List<Map<String, Object>> afterFirstRun = history("task-new");
 
@@ -296,13 +296,12 @@ class RestoreIntegrationTest {
         return replica.queryForObject("select count(*) from " + table + " where task_id = ?", Integer.class, taskId);
     }
 
-    private void telemetry(String kind, String taskId, LocalDateTime start, Double durationMs, String actor,
+    private void telemetry(String kind, String taskId, LocalDateTime start, String actor,
                            String assignee) {
         work.update("insert into " + SCHEMA + ".telemetry_event"
-                        + " (kind, item_id, task_id, event_time, duration_ms, actor, assignee)"
-                        + " values (?, ?, ?, ?, ?, ?, ?)",
-                    kind, kind + "-" + taskId + "-" + start, taskId, Timestamp.valueOf(start), durationMs, actor,
-                    assignee);
+                        + " (kind, item_id, task_id, event_time, actor, assignee)"
+                        + " values (?, ?, ?, ?, ?, ?)",
+                    kind, kind + "-" + taskId + "-" + start, taskId, Timestamp.valueOf(start), actor, assignee);
     }
 
     /** Every schema, table, index, sequence, view, function and type of the replica database. */

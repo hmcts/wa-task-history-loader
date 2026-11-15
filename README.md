@@ -31,13 +31,24 @@ down:
 |---|---|---|
 | The task's current row on the primary | The task's last change: action, time, user, full state | Exact |
 | `last_reconfiguration_time` on that row | The latest reconfiguration | Exact time |
-| App Insights requests `claim`, `unclaim`, `assign`, `complete`, `cancel`, `notes`, `initiation` | That the change happened, when, and (from the `Task Action:` log line) who did it and, for assign, to whom | Time within the length of the request |
+| App Insights requests `claim`, `unclaim`, `assign`, `complete`, `cancel`, `notes`, `initiation` | That the change happened, when, and (from the `Task Action:` log line) who did it and, for assign, to whom | Time of the request |
 | App Insights log lines `Mark task-id` and `Re-configure task-id` | Mark-for-reconfigure and reconfiguration rows | Time of the log line |
-| Rules calibrated on intact history just before the gap | First row of a task with no initiation record; a `Complete` row before a `Terminate` that says "completed" | Estimated time |
+| Two rules for what App Insights did not keep | First row of a task with no initiation record, at the task's `created` time; a `Complete` row a minute before a `Terminate` that says "completed" | Estimated time |
 
 App Insights keeps a sample (about 85% of task requests on weekdays, about 50% of warnings), so some rows
 cannot be rebuilt. The tool never invents an event to fill such a hole. Evidence it cannot use is written
 to `plan_issue` with a reason.
+
+### Times
+
+The timestamp of an App Insights record is the time of the row rebuilt from it. Task Management stamps the
+real row a moment after the request arrives or the line is logged; nobody reading a report can tell the
+difference, so the tool does not try to estimate it.
+
+The same fact tells a row that needs no rebuilding from one that does. A real row (on the replica, or the
+primary's current row) stands for the latest record of its kind in the minute before it
+(`history-loader.planning.match-tolerance`), and that record is left out. Reconfiguration log lines within
+that time of each other, or of the primary's `last_reconfiguration_time`, are one reconfiguration.
 
 The action name of each row is worked out with the same rules Task Management uses
 (`TaskActionAttributesBuilder`), from the task's state at that point in its timeline.
@@ -320,7 +331,7 @@ rule; the event is certain, its time or user is an estimate).
 | `history-loader.planning.include-warnings` | `true` | Rebuild `AddWarning` rows. They do not affect report records. |
 | `history-loader.planning.include-reconfiguration` | `true` | Rebuild `MarkForReconfigure` and reconfiguration `Configure` rows. |
 | `history-loader.planning.duplicate-creation-row` | `true` | Write a task's first row twice, as Task Management does. Reports count rows, so this keeps rebuilt tasks consistent with their neighbours. |
-| `history-loader.planning.request-time-fraction` | `0.5` | Where inside a request the history time is taken to fall. Tune with the back-test's time error. |
+| `history-loader.planning.match-tolerance` | `1m` | How long after an App Insights record its history row can have been stamped. See [Times](#times). |
 | `history-loader.planning.settle-period` | `15m` | A primary row changed more recently than this is left for the next run, because it may still be on its way to the replica. |
 | `history-loader.apply.replication-slot` | none | The primary's slot that feeds the replica's tasks table. Required for `apply.target=REPLICA`, unless `skip-replication-check` is set because the replica in use is a restored copy that nothing replicates into. |
 | `history-loader.copy-timeout` | `1h` | How long one COPY that reads task rows from the primary (`SNAPSHOT`) or the replica (back-test) may run. It replaces the server's `statement_timeout`, 60 seconds on the production primary, for that statement alone. `0` means no limit. |

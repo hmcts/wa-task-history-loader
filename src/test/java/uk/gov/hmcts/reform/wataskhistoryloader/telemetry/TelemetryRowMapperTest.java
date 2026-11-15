@@ -17,7 +17,7 @@ class TelemetryRowMapperTest {
     private static final String TASK_ID = "11111111-2222-3333-4444-555555555555";
     private static final String ACTOR = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
     private static final List<String> REQUEST_COLUMNS = List.of(
-        "timestamp", "kind", "task_id", "duration", "actor", "assignee", "operation_Id", "itemId", "itemCount");
+        "timestamp", "kind", "task_id", "actor", "assignee", "operation_Id", "itemId", "itemCount");
 
     private final TelemetryRowMapper mapper = new TelemetryRowMapper();
 
@@ -28,7 +28,7 @@ class TelemetryRowMapperTest {
     })
     void maps_each_kind(String verb, TelemetryKind expected) {
         Table table = table(REQUEST_COLUMNS,
-                row("2026-11-05T10:00:00Z", verb, TASK_ID, 12.5, ACTOR, "", "op", "item", 1));
+                row("2026-11-05T10:00:00Z", verb, TASK_ID, ACTOR, "", "op", "item", 1));
 
         assertThat(mapper.map(table).events()).extracting(TelemetryEvent::kind).containsExactly(expected);
     }
@@ -36,13 +36,13 @@ class TelemetryRowMapperTest {
     @Test
     void maps_every_field_of_a_request_row() {
         Table table = table(REQUEST_COLUMNS,
-                            row("2026-11-05T10:00:00.1234567Z", "assign", TASK_ID, 12.5, ACTOR, "bbbb", "op-1",
+                            row("2026-11-05T10:00:00.1234567Z", "assign", TASK_ID, ACTOR, "bbbb", "op-1",
                                 "item-1", 4));
 
         assertThat(mapper.map(table).events()).usingRecursiveFieldByFieldElementComparator().containsExactly(
             new TelemetryEvent(TelemetryKind.ASSIGN, "item-1", TASK_ID,
                                LocalDateTime.of(2026, 11, 5, 10, 0, 0, 123_456_000),
-                               12.5, ACTOR, "bbbb", "op-1", 4));
+                               ACTOR, "bbbb", "op-1", 4));
     }
 
     @Test
@@ -52,13 +52,13 @@ class TelemetryRowMapperTest {
 
         assertThat(mapper.map(table).events()).containsExactly(
             new TelemetryEvent(TelemetryKind.MARK_RECONFIGURE, "item-9", TASK_ID,
-                               LocalDateTime.of(2026, 11, 5, 10, 0), null, null, null, null, 1));
+                               LocalDateTime.of(2026, 11, 5, 10, 0), null, null, null, 1));
     }
 
     @Test
     void truncates_seven_digit_fractions_to_microseconds() {
         Table table = table(REQUEST_COLUMNS,
-                row("2026-11-05T10:00:00.9999999Z", "claim", TASK_ID, 1.0, ACTOR, "", "op", "i", 1));
+                row("2026-11-05T10:00:00.9999999Z", "claim", TASK_ID, ACTOR, "", "op", "i", 1));
 
         assertThat(mapper.map(table).events().get(0).eventTime())
             .isEqualTo(LocalDateTime.of(2026, 11, 5, 10, 0, 0, 999_999_000));
@@ -66,7 +66,7 @@ class TelemetryRowMapperTest {
 
     @Test
     void empty_actor_and_assignee_become_null() {
-        Table table = table(REQUEST_COLUMNS, row("2026-11-05T10:00:00Z", "claim", TASK_ID, 1.0, "", "", "op", "i", 1));
+        Table table = table(REQUEST_COLUMNS, row("2026-11-05T10:00:00Z", "claim", TASK_ID, "", "", "op", "i", 1));
 
         TelemetryEvent event = mapper.map(table).events().get(0);
 
@@ -85,7 +85,7 @@ class TelemetryRowMapperTest {
     @Test
     void null_item_count_counts_as_one() {
         Table table = table(REQUEST_COLUMNS,
-                row("2026-11-05T10:00:00Z", "claim", TASK_ID, 1.0, ACTOR, "", "op", "i", null));
+                row("2026-11-05T10:00:00Z", "claim", TASK_ID, ACTOR, "", "op", "i", null));
 
         assertThat(mapper.map(table).events().get(0).itemCount()).isEqualTo(1);
     }
@@ -93,25 +93,17 @@ class TelemetryRowMapperTest {
     @Test
     void sampled_item_count_is_kept() {
         Table table = table(REQUEST_COLUMNS,
-                row("2026-11-05T10:00:00Z", "claim", TASK_ID, 1.0, ACTOR, "", "op", "i", 5));
+                row("2026-11-05T10:00:00Z", "claim", TASK_ID, ACTOR, "", "op", "i", 5));
 
         assertThat(mapper.map(table).events().get(0).itemCount()).isEqualTo(5);
     }
 
     @Test
-    void missing_duration_is_null() {
-        Table table = table(List.of("timestamp", "kind", "task_id", "itemId"),
-                            row("2026-11-05T10:00:00Z", "reconfigure", TASK_ID, "i"));
-
-        assertThat(mapper.map(table).events().get(0).durationMs()).isNull();
-    }
-
-    @Test
     void skips_and_counts_rows_without_task_id_or_item_id() {
         Table table = table(REQUEST_COLUMNS,
-                            row("2026-11-05T10:00:00Z", "claim", "", 1.0, ACTOR, "", "op", "i1", 1),
-                            row("2026-11-05T10:00:00Z", "claim", TASK_ID, 1.0, ACTOR, "", "op", null, 1),
-                            row("2026-11-05T10:00:00Z", "claim", TASK_ID, 1.0, ACTOR, "", "op", "i3", 1));
+                            row("2026-11-05T10:00:00Z", "claim", "", ACTOR, "", "op", "i1", 1),
+                            row("2026-11-05T10:00:00Z", "claim", TASK_ID, ACTOR, "", "op", null, 1),
+                            row("2026-11-05T10:00:00Z", "claim", TASK_ID, ACTOR, "", "op", "i3", 1));
 
         TelemetryRowMapper.MappedEvents mapped = mapper.map(table);
 
@@ -122,7 +114,7 @@ class TelemetryRowMapperTest {
     @Test
     void unknown_kind_is_rejected_by_name() {
         Table table = table(REQUEST_COLUMNS,
-                row("2026-11-05T10:00:00Z", "delete", TASK_ID, 1.0, ACTOR, "", "op", "i", 1));
+                row("2026-11-05T10:00:00Z", "delete", TASK_ID, ACTOR, "", "op", "i", 1));
 
         assertThatThrownBy(() -> mapper.map(table))
             .isInstanceOf(IllegalArgumentException.class)

@@ -31,7 +31,7 @@ public final class TelemetryQueries {
         | extend task_id = extract(pat, 1, url), verb = extract(pat, 2, url)
         | where isnotempty(verb)
         | join kind=leftouter actors on operation_Id, task_id, verb
-        | project timestamp, ['kind'] = verb, task_id, duration, actor, assignee, operation_Id, itemId, itemCount
+        | project timestamp, ['kind'] = verb, task_id, actor, assignee, operation_Id, itemId, itemCount
         | order by timestamp asc
         """;
 

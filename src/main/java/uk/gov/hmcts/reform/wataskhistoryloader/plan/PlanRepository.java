@@ -165,7 +165,7 @@ public class PlanRepository {
     private Map<String, List<TelemetryEvent>> telemetry(List<String> taskIds, PlanSettings settings) {
         Map<String, List<TelemetryEvent>> events = new HashMap<>();
         workJdbc.query("""
-            select kind, item_id, task_id, event_time, duration_ms, actor, assignee, operation_id, item_count
+            select kind, item_id, task_id, event_time, actor, assignee, operation_id, item_count
             from telemetry_event
             where task_id in (:ids) and event_time < :asOf
             order by task_id, event_time""",
@@ -173,9 +173,8 @@ public class PlanRepository {
             row -> {
                 events.computeIfAbsent(row.getString("task_id"), taskId -> new ArrayList<>()).add(new TelemetryEvent(
                     TelemetryKind.valueOf(row.getString("kind")), row.getString("item_id"),
-                    row.getString("task_id"), time(row, "event_time"), row.getObject("duration_ms", Double.class),
-                    row.getString("actor"), row.getString("assignee"), row.getString("operation_id"),
-                    row.getInt("item_count")));
+                    row.getString("task_id"), time(row, "event_time"), row.getString("actor"),
+                    row.getString("assignee"), row.getString("operation_id"), row.getInt("item_count")));
             });
         return events;
     }

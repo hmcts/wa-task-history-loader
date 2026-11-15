@@ -45,8 +45,7 @@ public class PlanSettingsFactory {
         LoaderProperties.Planning planning = properties.getPlanning();
 
         return new PlanSettings(gapStart, gapEnd, asOf,
-                                planning.getRequestTimeFraction(), planning.getMatchTolerance(),
-                                planning.getReconfigureWindow(), planning.getSettlePeriod(),
+                                planning.getMatchTolerance(), planning.getSettlePeriod(),
                                 planning.isDuplicateCreationRow(), planning.isIncludeWarnings(),
                                 planning.isIncludeReconfiguration());
     }

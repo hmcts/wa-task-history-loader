@@ -46,7 +46,7 @@ public record PlannedRow(String taskId,
     public enum Confidence {
         /** Taken from the primary: time, user and state are the real ones. */
         EXACT,
-        /** Recorded by App Insights: the time is within the length of the request. */
+        /** Recorded by App Insights: the time is that of the request or log line. */
         OBSERVED,
         /** Worked out by a rule from surrounding rows: the event is certain, its time or user is an estimate. */
         INFERRED

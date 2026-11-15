@@ -30,9 +30,9 @@ public class TelemetryRepository {
     public void saveAll(List<TelemetryEvent> events) {
         String sql = """
             insert into telemetry_event
-              (kind, item_id, task_id, event_time, duration_ms, actor, assignee, operation_id, item_count)
+              (kind, item_id, task_id, event_time, actor, assignee, operation_id, item_count)
             values
-              (:kind, :itemId, :taskId, :eventTime, :durationMs, :actor, :assignee, :operationId, :itemCount)
+              (:kind, :itemId, :taskId, :eventTime, :actor, :assignee, :operationId, :itemCount)
             on conflict (kind, item_id) do nothing""";
         for (int start = 0; start < events.size(); start += BATCH_SIZE) {
             SqlParameterSource[] batch = events.subList(start, Math.min(start + BATCH_SIZE, events.size()))
@@ -66,7 +66,6 @@ public class TelemetryRepository {
             .addValue("itemId", event.itemId())
             .addValue("taskId", event.taskId())
             .addValue("eventTime", event.eventTime())
-            .addValue("durationMs", event.durationMs())
             .addValue("actor", event.actor())
             .addValue("assignee", event.assignee())
             .addValue("operationId", event.operationId())

@@ -26,7 +26,6 @@ create table if not exists telemetry_event (
   item_id      text      not null,
   task_id      text      not null,
   event_time   timestamp not null,
-  duration_ms  double precision,
   actor        text,
   assignee     text,
   operation_id text,

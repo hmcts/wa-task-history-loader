@@ -35,8 +35,7 @@ class PlanRepositoryIntegrationTest {
     private static final LocalDateTime GAP_END = LocalDateTime.parse("2026-11-05T12:00:00");
     private static final LocalDateTime AS_OF = LocalDateTime.parse("2026-11-06T00:00:00");
     private static final PlanSettings SETTINGS = new PlanSettings(
-        GAP_START, GAP_END, AS_OF, 0.5, Duration.ofSeconds(5), Duration.ofSeconds(60), Duration.ofMinutes(15),
-        true, true, true);
+        GAP_START, GAP_END, AS_OF, Duration.ofMinutes(1), Duration.ofMinutes(15), true, true, true);
     private static final LocalDateTime CREATED = LocalDateTime.parse("2026-11-01T08:00:00");
 
     private final JdbcTemplate replica = ReplicaDatabase.replicaJdbc();
@@ -135,18 +134,18 @@ class PlanRepositoryIntegrationTest {
     @Test
     void evidenceHoldsTelemetryBeforeAsOfOnlyAndKeepsANullDuration() {
         snapshotRow("t1");
-        telemetry("claim-1", "t1", TelemetryKind.CLAIM, AS_OF.minusSeconds(1), 120.5, "alice", null);
-        telemetry("log-1", "t1", TelemetryKind.ASSIGN, AS_OF.minusHours(1), null, "bob", "carol");
-        telemetry("at-as-of", "t1", TelemetryKind.COMPLETE, AS_OF, 10.0, "alice", null);
-        telemetry("after-as-of", "t1", TelemetryKind.COMPLETE, AS_OF.plusHours(1), 10.0, "alice", null);
-        telemetry("other-task", "t2", TelemetryKind.CLAIM, AS_OF.minusHours(2), 10.0, "alice", null);
+        telemetry("claim-1", "t1", TelemetryKind.CLAIM, AS_OF.minusSeconds(1), "alice", null);
+        telemetry("log-1", "t1", TelemetryKind.ASSIGN, AS_OF.minusHours(1), "bob", "carol");
+        telemetry("at-as-of", "t1", TelemetryKind.COMPLETE, AS_OF, "alice", null);
+        telemetry("after-as-of", "t1", TelemetryKind.COMPLETE, AS_OF.plusHours(1), "alice", null);
+        telemetry("other-task", "t2", TelemetryKind.CLAIM, AS_OF.minusHours(2), "alice", null);
 
         TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, Mode.RESTORE).get("t1");
 
         assertThat(evidence.events()).containsExactly(
-            new TelemetryEvent(TelemetryKind.ASSIGN, "log-1", "t1", AS_OF.minusHours(1), null, "bob", "carol",
+            new TelemetryEvent(TelemetryKind.ASSIGN, "log-1", "t1", AS_OF.minusHours(1), "bob", "carol",
                                "operation-log-1", 3),
-            new TelemetryEvent(TelemetryKind.CLAIM, "claim-1", "t1", AS_OF.minusSeconds(1), 120.5, "alice", null,
+            new TelemetryEvent(TelemetryKind.CLAIM, "claim-1", "t1", AS_OF.minusSeconds(1), "alice", null,
                                "operation-claim-1", 3));
     }
 
@@ -198,7 +197,7 @@ class PlanRepositoryIntegrationTest {
         snapshotRow("created-in-gap");
         historyRow(1, "created-in-gap", GAP_START.plusMinutes(10), "Configure", "system", "UNASSIGNED", null);
         historyRow(2, "created-in-gap", GAP_END.plusHours(1), "Claim", "alice", "ASSIGNED", "alice");
-        telemetry("init-1", "created-in-gap", TelemetryKind.INITIATION, GAP_START.plusMinutes(10), 2000.0, null, null);
+        telemetry("init-1", "created-in-gap", TelemetryKind.INITIATION, GAP_START.plusMinutes(10), null, null);
 
         TaskEvidence evidence = repository.loadEvidence(List.of("created-in-gap"), SETTINGS, Mode.BACKTEST)
             .get("created-in-gap");
@@ -338,13 +337,13 @@ class PlanRepositoryIntegrationTest {
                        assignee);
     }
 
-    private void telemetry(String itemId, String taskId, TelemetryKind kind, LocalDateTime time, Double durationMs,
+    private void telemetry(String itemId, String taskId, TelemetryKind kind, LocalDateTime time,
                            String actor, String assignee) {
         work.update("""
             insert into %s.telemetry_event
-              (kind, item_id, task_id, event_time, duration_ms, actor, assignee, operation_id, item_count)
-            values (?, ?, ?, ?, ?, ?, ?, ?, 3)""".formatted(SCHEMA),
-                    kind.name(), itemId, taskId, Timestamp.valueOf(time), durationMs, actor, assignee,
+              (kind, item_id, task_id, event_time, actor, assignee, operation_id, item_count)
+            values (?, ?, ?, ?, ?, ?, ?, 3)""".formatted(SCHEMA),
+                    kind.name(), itemId, taskId, Timestamp.valueOf(time), actor, assignee,
                     "operation-" + itemId);
     }
 }

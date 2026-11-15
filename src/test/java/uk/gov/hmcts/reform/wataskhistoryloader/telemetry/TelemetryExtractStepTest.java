@@ -279,7 +279,7 @@ class TelemetryExtractStepTest {
     }
 
     private static TelemetryEvent event(String itemId) {
-        return new TelemetryEvent(TelemetryKind.CLAIM, itemId, "task", START, 1.0, null, null, "op", 1);
+        return new TelemetryEvent(TelemetryKind.CLAIM, itemId, "task", START, null, null, "op", 1);
     }
 
     @Test

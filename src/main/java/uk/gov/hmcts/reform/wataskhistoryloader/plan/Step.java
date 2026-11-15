@@ -34,7 +34,7 @@ sealed interface Step {
     /**
      * The task's first history row, for a task the replica has never seen.
      *
-     * @param observed whether the time comes from the initiation request rather than from a typical delay
+     * @param observed whether the time is that of the initiation request rather than the task's created time
      */
     record Creation(LocalDateTime time, boolean observed) implements Step {
         @Override
@@ -43,14 +43,13 @@ sealed interface Step {
         }
     }
 
-    /**
-     * A request or log line from App Insights.
-     *
-     * @param time the estimated time of the history row the request wrote
-     * @param from start of the request
-     * @param to   end of the request; the row was written between from and to
-     */
-    record Observed(TelemetryEvent event, LocalDateTime time, LocalDateTime from, LocalDateTime to) implements Step {
+    /** A request or log line from App Insights. Its timestamp is the time of the change it reports. */
+    record Observed(TelemetryEvent event) implements Step {
+        @Override
+        public LocalDateTime time() {
+            return event.eventTime();
+        }
+
         @Override
         public int rank() {
             return 2;

@@ -171,7 +171,7 @@ class BacktestIntegrationTest {
         replicated(Change.of("task-claim-in-gap", createdA, "ASSIGNED", ALICE, "Claim", ALICE, at("10:00:00.050")));
         replicated(Change.of("task-claim-in-gap", createdA, "COMPLETED", ALICE, "Complete", ALICE, at("13:00:00"))
                        .withProcess("EXUI_USER_COMPLETION"));
-        telemetry("CLAIM", "task-claim-in-gap", at("10:00:00"), 100.0, ALICE);
+        telemetry("CLAIM", "task-claim-in-gap", at("10:00:00"), ALICE);
 
         LocalDateTime createdB = at("10:00:00");
         replicated(Change.of("task-all-in-gap", createdB, "UNASSIGNED", null, "Configure", SYSTEM_USER,
@@ -181,9 +181,9 @@ class BacktestIntegrationTest {
                        .withProcess("EXUI_USER_COMPLETION"));
         replicated(Change.of("task-all-in-gap", createdB, "TERMINATED", ALICE, "Terminate", SYSTEM_USER,
                              at("10:31:02")).terminated("completed", "EXUI_USER_COMPLETION"));
-        telemetry("INITIATION", "task-all-in-gap", at("10:00:08"), 2000.0, null);
-        telemetry("CLAIM", "task-all-in-gap", at("10:10:00"), 100.0, ALICE);
-        telemetry("COMPLETE", "task-all-in-gap", at("10:30:00"), 200.0, ALICE);
+        telemetry("INITIATION", "task-all-in-gap", at("10:00:08.800"), null);
+        telemetry("CLAIM", "task-all-in-gap", at("10:10:00"), ALICE);
+        telemetry("COMPLETE", "task-all-in-gap", at("10:30:00"), ALICE);
     }
 
     private Map<String, List<Map<String, Object>>> replicaTables() {
@@ -200,11 +200,11 @@ class BacktestIntegrationTest {
         return replica.queryForObject("select count(*) from " + table, Integer.class);
     }
 
-    private void telemetry(String kind, String taskId, LocalDateTime start, Double durationMs, String actor) {
+    private void telemetry(String kind, String taskId, LocalDateTime start, String actor) {
         work.update("insert into " + SCHEMA + ".telemetry_event"
-                        + " (kind, item_id, task_id, event_time, duration_ms, actor)"
-                        + " values (?, ?, ?, ?, ?, ?)",
-                    kind, kind + "-" + taskId + "-" + start, taskId, Timestamp.valueOf(start), durationMs, actor);
+                        + " (kind, item_id, task_id, event_time, actor)"
+                        + " values (?, ?, ?, ?, ?)",
+                    kind, kind + "-" + taskId + "-" + start, taskId, Timestamp.valueOf(start), actor);
     }
 
     private static LocalDateTime at(String time) {

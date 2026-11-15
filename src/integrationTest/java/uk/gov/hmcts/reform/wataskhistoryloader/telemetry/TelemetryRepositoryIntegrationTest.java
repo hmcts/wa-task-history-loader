@@ -34,20 +34,20 @@ class TelemetryRepositoryIntegrationTest {
     @Test
     void saving_the_same_events_twice_stores_them_once() {
         List<TelemetryEvent> events = List.of(
-            new TelemetryEvent(TelemetryKind.CLAIM, "item-1", "task-1", FROM.plusMinutes(1), 12.5,
+            new TelemetryEvent(TelemetryKind.CLAIM, "item-1", "task-1", FROM.plusMinutes(1),
                                "actor", null, "op-1", 3),
-            new TelemetryEvent(TelemetryKind.RECONFIGURE, "item-2", "task-1", FROM.plusMinutes(2), null,
+            new TelemetryEvent(TelemetryKind.RECONFIGURE, "item-2", "task-1", FROM.plusMinutes(2),
                                null, null, null, 1));
 
         repository.saveAll(events);
         repository.saveAll(events);
 
         List<TelemetryEvent> stored = jdbc.query("""
-            select kind, item_id, task_id, event_time, duration_ms, actor, assignee, operation_id, item_count
+            select kind, item_id, task_id, event_time, actor, assignee, operation_id, item_count
             from telemetry_it.telemetry_event order by item_id""",
             (rs, row) -> new TelemetryEvent(
                 TelemetryKind.valueOf(rs.getString("kind")), rs.getString("item_id"), rs.getString("task_id"),
-                rs.getTimestamp("event_time").toLocalDateTime(), (Double) rs.getObject("duration_ms"),
+                rs.getTimestamp("event_time").toLocalDateTime(),
                 rs.getString("actor"), rs.getString("assignee"), rs.getString("operation_id"),
                 rs.getInt("item_count")));
         assertThat(stored).isEqualTo(events);
@@ -56,8 +56,8 @@ class TelemetryRepositoryIntegrationTest {
     @Test
     void the_same_item_id_under_another_kind_is_a_different_event() {
         repository.saveAll(List.of(
-            new TelemetryEvent(TelemetryKind.CLAIM, "item-1", "task-1", FROM, null, null, null, null, 1),
-            new TelemetryEvent(TelemetryKind.ASSIGN, "item-1", "task-1", FROM, null, null, null, null, 1)));
+            new TelemetryEvent(TelemetryKind.CLAIM, "item-1", "task-1", FROM, null, null, null, 1),
+            new TelemetryEvent(TelemetryKind.ASSIGN, "item-1", "task-1", FROM, null, null, null, 1)));
 
         assertThat(jdbc.queryForObject("select count(*) from telemetry_it.telemetry_event", Integer.class))
             .isEqualTo(2);

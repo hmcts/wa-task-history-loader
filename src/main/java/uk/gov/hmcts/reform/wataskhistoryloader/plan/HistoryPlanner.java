@@ -12,8 +12,9 @@ import java.util.List;
  * Works out which history rows one task is missing on the replica.
  *
  * <p>The evidence, in order of trust: the task's real history rows, the primary's current row (the exact
- * record of the task's last change), App Insights requests and log lines, and finally rules calibrated on
- * intact history. The planner reads nothing and writes nothing; it only reasons.
+ * record of the task's last change), App Insights requests and log lines, whose timestamps are taken as
+ * the time of the change, and finally rules for what App Insights did not keep. The planner reads nothing
+ * and writes nothing; it only reasons.
  */
 public class HistoryPlanner {
 
@@ -35,7 +36,7 @@ public class HistoryPlanner {
                                 List.of(new PlanIssue(taskId, scope.refusalReason(), null, null)),
                                 scope.refusalReason());
         }
-        List<Step> steps = new Timeline(evidence, scope, settings, calibration).steps();
+        List<Step> steps = new Timeline(evidence, scope, settings).steps();
         return new TaskWalk(evidence, scope, steps, settings, calibration).run();
     }
 }

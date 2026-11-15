@@ -28,7 +28,7 @@ import static uk.gov.hmcts.reform.wataskhistoryloader.plan.ActionRules.STATE_UNA
 
 /**
  * Walks one task's steps in time order, keeping track of the task's state the way Task Management would
- * have, and writes down each history row that is missing from the replica.
+ * have, and writes down a history row for each step that is not a row already.
  *
  * <p>Evidence that does not fit (a request with no user, an event on a closed task) is recorded as an issue
  * and left out. Nothing is guessed to make it fit.
@@ -37,6 +37,8 @@ final class TaskWalk {
 
     private static final String COMPLETION_PROCESS = "_COMPLETION";
     private static final String CANCELLATION_PROCESS = "_CANCELLATION";
+    /** Where a Complete row that left no record is placed: this long before the termination that followed. */
+    private static final Duration COMPLETION_BEFORE_TERMINATION = Duration.ofMinutes(1);
 
     private final TaskEvidence evidence;
     private final TaskSnapshot snapshot;
@@ -47,8 +49,6 @@ final class TaskWalk {
 
     private final List<PlannedRow> rows = new ArrayList<>();
     private final List<PlanIssue> issues = new ArrayList<>();
-    private final List<HistoryRow> unmatchedExisting;
-    private boolean snapshotMatched;
     private boolean snapshotWritten;
     private String unresolved;
 
@@ -72,7 +72,6 @@ final class TaskWalk {
         this.steps = steps;
         this.settings = settings;
         this.calibration = calibration;
-        this.unmatchedExisting = new ArrayList<>(evidence.existingRows());
         if (scope.base() != null) {
             follow(scope.base());
             previousTime = scope.base().updated();
@@ -90,10 +89,9 @@ final class TaskWalk {
                     follow(row);
                 }
                 case Step.Creation creation -> create(index, creation);
-                case Step.Observed observed -> observe(index, observed);
+                case Step.Observed observed -> observe(index, observed.event());
                 case Step.LastReconfiguration last -> reconfigure(
-                    last.time(), last.time(), last.time(),
-                    RowSource.PRIMARY, Confidence.EXACT, "primary-last-reconfiguration-time");
+                    last.time(), RowSource.PRIMARY, Confidence.EXACT, "primary-last-reconfiguration-time");
                 case Step.Snapshot ignored -> writeSnapshot();
             }
             previousTime = step.time();
@@ -132,158 +130,149 @@ final class TaskWalk {
         }
         RowSource source = creation.observed() ? RowSource.APP_INSIGHTS : RowSource.RULE;
         Confidence confidence = creation.observed() ? Confidence.OBSERVED : Confidence.INFERRED;
-        String rule = creation.observed() ? "initiation-request" : "created-plus-typical-delay";
-        LocalDateTime time = creation.time();
-        add(time, time, time, action, user.get(), source, confidence, rule);
+        String rule = creation.observed() ? "initiation-request" : "task-created-time";
+        add(creation.time(), action, user.get(), source, confidence, rule);
         if (settings.duplicateCreationRow()) {
             // Task Management updates a new task once more without changing its action, so a first row
             // normally appears twice. Reports count rows, so the pair is kept.
-            add(time, time, time, action, user.get(), source, confidence, rule);
+            add(creation.time(), action, user.get(), source, confidence, rule);
         }
     }
 
-    private void observe(int index, Step.Observed observed) {
-        TelemetryEvent event = observed.event();
-        if (isAlreadyAccountedFor(observed)) {
-            // The row this request wrote is on the replica, or is the primary's current row. That row
-            // sets the task's state when the walk reaches it; the request adds nothing.
-            return;
-        }
+    private void observe(int index, TelemetryEvent event) {
         if (state == null) {
-            issue("event-before-creation", event.kind(), observed.time());
+            issue("event-before-creation", event.kind(), event.eventTime());
             return;
         }
         if (snapshotWritten) {
-            // The primary's row is the task's last change, so a request placed after it wrote no row.
-            issue("event-after-last-update", event.kind(), observed.time());
+            // The primary's row is the task's last change, so a request made after it wrote no row.
+            issue("event-after-last-update", event.kind(), event.eventTime());
             return;
         }
         if (ActionRules.isClosed(state)) {
             // Task Management accepts such a request but changes nothing.
-            issue("event-after-task-closed", event.kind(), observed.time());
+            issue("event-after-task-closed", event.kind(), event.eventTime());
             return;
         }
         switch (event.kind()) {
-            case CLAIM -> claim(index, observed);
-            case UNCLAIM -> unclaim(observed);
-            case ASSIGN -> assign(observed);
-            case COMPLETE -> complete(index, observed);
-            case CANCEL -> cancel(index, observed);
-            case WARNING -> warn(observed);
-            case MARK_RECONFIGURE -> markForReconfigure(observed);
-            case RECONFIGURE -> reconfigure(observed.time(), observed.from(), observed.to(),
-                                            RowSource.APP_INSIGHTS, Confidence.OBSERVED, "reconfigure-log-line");
+            case CLAIM -> claim(index, event);
+            case UNCLAIM -> unclaim(event);
+            case ASSIGN -> assign(event);
+            case COMPLETE -> complete(index, event);
+            case CANCEL -> cancel(index, event);
+            case WARNING -> warn(event);
+            case MARK_RECONFIGURE -> markForReconfigure(event);
+            case RECONFIGURE -> reconfigure(event.eventTime(), RowSource.APP_INSIGHTS, Confidence.OBSERVED,
+                                            "reconfigure-log-line");
             case INITIATION -> throw new IllegalStateException("Initiation requests only time the first row");
         }
     }
 
-    private void claim(int index, Step.Observed observed) {
-        String actor = observed.event().actor();
+    private void claim(int index, TelemetryEvent event) {
+        String actor = event.actor();
         boolean userRecorded = actor != null;
         if (!userRecorded) {
             actor = settledAssigneeAfter(index).orElse(null);
         }
         if (actor == null) {
-            issue("claim-without-user", TelemetryKind.CLAIM, observed.time());
+            issue("claim-without-user", TelemetryKind.CLAIM, event.eventTime());
             return;
         }
         state = STATE_ASSIGNED;
         assignee = actor;
-        add(observed, ActionRules.CLAIM, actor,
+        add(event, ActionRules.CLAIM, actor,
             userRecorded ? Confidence.OBSERVED : Confidence.INFERRED,
             userRecorded ? "claim-request" : "claim-user-from-next-row");
     }
 
-    private void unclaim(Step.Observed observed) {
-        String actor = observed.event().actor();
+    private void unclaim(TelemetryEvent event) {
+        String actor = event.actor();
         boolean userRecorded = actor != null;
         if (!userRecorded) {
             actor = assignee;
         }
         if (actor == null) {
-            issue("unclaim-without-user", TelemetryKind.UNCLAIM, observed.time());
+            issue("unclaim-without-user", TelemetryKind.UNCLAIM, event.eventTime());
             return;
         }
         state = STATE_UNASSIGNED;
         assignee = null;
-        add(observed, ActionRules.UNCLAIM, actor,
+        add(event, ActionRules.UNCLAIM, actor,
             userRecorded ? Confidence.OBSERVED : Confidence.INFERRED,
             userRecorded ? "unclaim-request" : "unclaim-user-assumed-assignee");
     }
 
-    private void assign(Step.Observed observed) {
-        TelemetryEvent event = observed.event();
+    private void assign(TelemetryEvent event) {
         if (event.actor() == null) {
             // The log line that names the assigner also names the new assignee; without it neither is known.
-            issue("assign-without-user", TelemetryKind.ASSIGN, observed.time());
+            issue("assign-without-user", TelemetryKind.ASSIGN, event.eventTime());
             return;
         }
         String oldAssignee = STATE_ASSIGNED.equals(state) ? assignee : null;
         Optional<String> action = ActionRules.forAssign(event.actor(), event.assignee(), oldAssignee);
         if (action.isEmpty()) {
-            issue("assign-without-effect", TelemetryKind.ASSIGN, observed.time());
+            issue("assign-without-effect", TelemetryKind.ASSIGN, event.eventTime());
             return;
         }
         state = event.assignee() == null ? STATE_UNASSIGNED : STATE_ASSIGNED;
         assignee = event.assignee();
-        add(observed, action.get(), event.actor(), Confidence.OBSERVED, "assign-request");
+        add(event, action.get(), event.actor(), Confidence.OBSERVED, "assign-request");
     }
 
-    private void complete(int index, Step.Observed observed) {
+    private void complete(int index, TelemetryEvent event) {
         // Completing does not change the assignee, so a later real row tells us who it was even when the
         // claim itself left no record.
         String assigneeAtCompletion = settledAssigneeAfter(index).orElse(assignee);
-        String actor = observed.event().actor();
+        String actor = event.actor();
         boolean userRecorded = actor != null;
         if (!userRecorded) {
             actor = assigneeAtCompletion;
         }
         if (actor == null) {
-            issue("complete-without-user", TelemetryKind.COMPLETE, observed.time());
+            issue("complete-without-user", TelemetryKind.COMPLETE, event.eventTime());
             return;
         }
         state = STATE_COMPLETED;
         assignee = assigneeAtCompletion;
         terminationProcess = processAfter(index, COMPLETION_PROCESS).orElse(terminationProcess);
-        add(observed, ActionRules.COMPLETE, actor,
+        add(event, ActionRules.COMPLETE, actor,
             userRecorded ? Confidence.OBSERVED : Confidence.INFERRED,
             userRecorded ? "complete-request" : "complete-user-assumed-assignee");
     }
 
-    private void cancel(int index, Step.Observed observed) {
-        String actor = observed.event().actor();
+    private void cancel(int index, TelemetryEvent event) {
+        String actor = event.actor();
         if (actor == null) {
             // The following Terminate row still reports the task as cancelled.
-            issue("cancel-without-user", TelemetryKind.CANCEL, observed.time());
+            issue("cancel-without-user", TelemetryKind.CANCEL, event.eventTime());
             return;
         }
         state = STATE_CANCELLED;
         terminationProcess = processAfter(index, CANCELLATION_PROCESS).orElse(terminationProcess);
-        add(observed, ActionRules.CANCEL, actor, Confidence.OBSERVED, "cancel-request");
+        add(event, ActionRules.CANCEL, actor, Confidence.OBSERVED, "cancel-request");
     }
 
-    private void warn(Step.Observed observed) {
+    private void warn(TelemetryEvent event) {
         Optional<String> user = calibration.systemUser(ActionRules.ADD_WARNING);
         if (user.isEmpty()) {
-            issue("system-user-unknown", TelemetryKind.WARNING, observed.time());
+            issue("system-user-unknown", TelemetryKind.WARNING, event.eventTime());
             return;
         }
         warned = true;
-        add(observed, ActionRules.ADD_WARNING, user.get(), Confidence.OBSERVED, "notes-request");
+        add(event, ActionRules.ADD_WARNING, user.get(), Confidence.OBSERVED, "notes-request");
     }
 
-    private void markForReconfigure(Step.Observed observed) {
+    private void markForReconfigure(TelemetryEvent event) {
         Optional<String> user = calibration.systemUser(ActionRules.MARK_FOR_RECONFIGURE);
         if (user.isEmpty()) {
-            issue("system-user-unknown", TelemetryKind.MARK_RECONFIGURE, observed.time());
+            issue("system-user-unknown", TelemetryKind.MARK_RECONFIGURE, event.eventTime());
             return;
         }
-        reconfigureRequestTime = observed.time();
-        add(observed, ActionRules.MARK_FOR_RECONFIGURE, user.get(), Confidence.OBSERVED, "mark-log-line");
+        reconfigureRequestTime = event.eventTime();
+        add(event, ActionRules.MARK_FOR_RECONFIGURE, user.get(), Confidence.OBSERVED, "mark-log-line");
     }
 
-    private void reconfigure(LocalDateTime time, LocalDateTime from, LocalDateTime to,
-                             RowSource source, Confidence confidence, String rule) {
+    private void reconfigure(LocalDateTime time, RowSource source, Confidence confidence, String rule) {
         Optional<String> user = calibration.systemUser(ActionRules.CONFIGURE);
         if (state == null || ActionRules.isClosed(state) || user.isEmpty()) {
             issue(user.isEmpty() ? "system-user-unknown" : "reconfiguration-without-open-task",
@@ -293,7 +282,7 @@ final class TaskWalk {
         reconfigured = true;
         lastReconfigurationTime = time;
         reconfigureRequestTime = null;
-        add(time, from, to, ActionRules.CONFIGURE, user.get(), source, confidence, rule);
+        add(time, ActionRules.CONFIGURE, user.get(), source, confidence, rule);
     }
 
     private void writeSnapshot() {
@@ -322,7 +311,7 @@ final class TaskWalk {
 
     /**
      * A task terminated as completed always has a Complete row first. When no record of that completion
-     * survives, the row is placed the typical delay before the termination, with the assignee as completer.
+     * survives, the row is placed a minute before the termination, with the assignee as completer.
      */
     private void completeBeforeTermination(LocalDateTime terminated, String terminatedState, String reason,
                                            String terminatedAssignee, String process) {
@@ -330,7 +319,7 @@ final class TaskWalk {
             || ActionRules.isClosed(state)) {
             return;
         }
-        LocalDateTime time = terminated.minus(calibration.completionLag());
+        LocalDateTime time = terminated.minus(COMPLETION_BEFORE_TERMINATION);
         if (previousTime != null && !time.isAfter(previousTime)) {
             time = previousTime.plus(Duration.between(previousTime, terminated).dividedBy(2))
                 .truncatedTo(ChronoUnit.MICROS);
@@ -354,7 +343,7 @@ final class TaskWalk {
         if (process != null && process.endsWith(COMPLETION_PROCESS)) {
             terminationProcess = process;
         }
-        add(time, time, time, ActionRules.COMPLETE, terminatedAssignee, RowSource.RULE, Confidence.INFERRED,
+        add(time, ActionRules.COMPLETE, terminatedAssignee, RowSource.RULE, Confidence.INFERRED,
             "complete-before-terminate");
     }
 
@@ -392,6 +381,10 @@ final class TaskWalk {
                 return observed.event().kind() == TelemetryKind.UNCLAIM
                     ? Optional.ofNullable(observed.event().actor())
                     : Optional.empty();
+            }
+            if (later instanceof Step.Snapshot && ActionRules.UNCLAIM.equals(snapshot.lastUpdatedAction())) {
+                // The same unclaim, when the row it wrote is the primary's current row.
+                return Optional.ofNullable(snapshot.lastUpdatedUser());
             }
             if (later instanceof Step.Existing || later instanceof Step.Snapshot) {
                 break;
@@ -433,54 +426,18 @@ final class TaskWalk {
         reconfigureRequestTime = row.reconfigureRequestTime();
     }
 
-    private void add(Step.Observed observed, String action, String user, Confidence confidence, String rule) {
-        add(observed.time(), observed.from(), observed.to(), action, user, RowSource.APP_INSIGHTS, confidence, rule);
+    private void add(TelemetryEvent event, String action, String user, Confidence confidence, String rule) {
+        add(event.eventTime(), action, user, RowSource.APP_INSIGHTS, confidence, rule);
     }
 
-    /**
-     * Records a missing row, unless the replica already has it. The row was written somewhere between
-     * {@code from} and {@code to}; a real row with the same action in that span is the same row.
-     */
-    private void add(LocalDateTime time, LocalDateTime from, LocalDateTime to, String action, String user,
-                     RowSource source, Confidence confidence, String rule) {
-        if (isAlreadyOnReplica(action, from, to) || isTheSnapshotRow(action, from, to)) {
-            return;
-        }
+    private void add(LocalDateTime time, String action, String user, RowSource source, Confidence confidence,
+                     String rule) {
         boolean fromBase = latestRealRow != null && !reconfigured;
         rows.add(new PlannedRow(snapshot.taskId(), time, action, user, state, assignee, terminationReason,
                                 terminationProcess, lastReconfigurationTime, reconfigureRequestTime,
                                 fromBase ? Template.BASE : Template.SNAPSHOT,
                                 fromBase ? latestRealRow.updateId() : null,
                                 warned, false, source, confidence, rule));
-    }
-
-    private boolean isAlreadyAccountedFor(Step.Observed observed) {
-        return ActionRules.actionsWrittenBy(observed.event().kind()).stream().anyMatch(
-            action -> isAlreadyOnReplica(action, observed.from(), observed.to())
-                || isTheSnapshotRow(action, observed.from(), observed.to()));
-    }
-
-    private boolean isAlreadyOnReplica(String action, LocalDateTime from, LocalDateTime to) {
-        // Each real row accounts for one rebuilt row, so a genuine pair is still written as a pair.
-        return unmatchedExisting.stream()
-            .filter(row -> action.equals(row.action()) && isInSpan(row.updated(), from, to))
-            .findFirst()
-            .map(unmatchedExisting::remove)
-            .orElse(false);
-    }
-
-    private boolean isTheSnapshotRow(String action, LocalDateTime from, LocalDateTime to) {
-        if (!scope.includeSnapshot() || snapshotMatched
-            || !action.equals(snapshot.lastUpdatedAction()) || !isInSpan(snapshot.lastUpdated(), from, to)) {
-            return false;
-        }
-        snapshotMatched = true;
-        return true;
-    }
-
-    private boolean isInSpan(LocalDateTime rowTime, LocalDateTime from, LocalDateTime to) {
-        return !rowTime.isBefore(from.minus(settings.matchTolerance()))
-            && !rowTime.isAfter(to.plus(settings.matchTolerance()));
     }
 
     private void issue(String issue, TelemetryKind kind, LocalDateTime time) {
