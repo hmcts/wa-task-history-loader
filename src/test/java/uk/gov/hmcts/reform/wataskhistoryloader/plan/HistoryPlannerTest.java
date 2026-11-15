@@ -1154,6 +1154,42 @@ class HistoryPlannerTest {
             assertThat(plan.issues()).isEmpty();
         }
 
+        // A reconfiguration re-runs auto-assignment, so its row is Configure only when the assignee stays.
+        @ParameterizedTest(name = "snapshot row {0}")
+        @CsvSource({"Configure,,", "AutoAssign,,bob", "AutoUnassign,alice,", "AutoUnassignAssign,alice,bob"})
+        void given_a_snapshot_row_written_by_the_last_reconfiguration_is_not_planned_twice(
+            String action, String assigneeBefore, String assigneeAfter) {
+            TaskSnapshot snapshot = snapshot().created("2026-11-01T09:00:00").lastUpdated("2026-11-05T10:00:00.995")
+                .lastUpdatedAction(action).lastUpdatedBy(SYSTEM_CONFIGURE)
+                .state(assigneeAfter == null ? STATE_UNASSIGNED : STATE_ASSIGNED).assignee(assigneeAfter)
+                .reconfiguredAt("2026-11-05T10:00:01").build();
+
+            TaskPlan plan = plan(evidence(snapshot).onReplica(BASE_TIME).rows(baseRow(assigneeBefore)).events(
+                event(RECONFIGURE).at("2026-11-05T10:00:00").build(),
+                event(RECONFIGURE).at("2026-11-05T10:00:00.005").build()));
+
+            assertThat(plan.rows()).containsExactly(expectedSnapshotRow(snapshot));
+            assertThat(plan.issues()).isEmpty();
+        }
+
+        @ParameterizedTest(name = "replica row {0}")
+        @CsvSource({"AutoAssign,,bob", "AutoUnassign,alice,", "AutoUnassignAssign,alice,bob"})
+        void given_a_replica_row_written_by_a_reconfiguration_its_log_line_is_not_planned_again(
+            String action, String assigneeBefore, String assigneeAfter) {
+            HistoryRow reconfigured = historyRow().id(BASE_ID + 1).updated("2026-11-05T10:00:00.995").action(action)
+                .by(SYSTEM_CONFIGURE).state(assigneeAfter == null ? STATE_UNASSIGNED : STATE_ASSIGNED)
+                .assignee(assigneeAfter).reconfiguredAt("2026-11-05T10:00:01").build();
+            HistoryRow tail = tailRow(assigneeAfter);
+
+            TaskPlan plan = plan(evidence(snapshotOf(tail)).onReplica()
+                                     .rows(baseRow(assigneeBefore), reconfigured, tail).events(
+                                         event(RECONFIGURE).at("2026-11-05T10:00:00").build(),
+                                         event(RECONFIGURE).at("2026-11-05T10:00:00.005").build()));
+
+            assertThat(plan.rows()).isEmpty();
+            assertThat(plan.status()).isEqualTo(Status.NOTHING_TO_DO);
+        }
+
         @Test
         void given_a_replica_row_stamped_just_before_the_last_reconfiguration_time_is_not_planned_again() {
             HistoryRow reconfigured = historyRow().id(BASE_ID + 1).updated("2026-11-05T10:00:00.995")

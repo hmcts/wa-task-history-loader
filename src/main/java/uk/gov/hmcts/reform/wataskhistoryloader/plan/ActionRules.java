@@ -15,6 +15,8 @@ public final class ActionRules {
 
     public static final String CONFIGURE = "Configure";
     public static final String AUTO_ASSIGN = "AutoAssign";
+    public static final String AUTO_UNASSIGN = "AutoUnassign";
+    public static final String AUTO_UNASSIGN_ASSIGN = "AutoUnassignAssign";
     public static final String CLAIM = "Claim";
     public static final String UNCLAIM = "Unclaim";
     public static final String ASSIGN = "Assign";
@@ -35,8 +37,16 @@ public final class ActionRules {
     public static final String STATE_TERMINATED = "TERMINATED";
 
     private static final Set<String> ASSIGNMENT_ACTIONS = Set.of(
-        AUTO_ASSIGN, "AutoUnassign", "AutoUnassignAssign", CLAIM, UNCLAIM, ASSIGN, UNASSIGN,
+        AUTO_ASSIGN, AUTO_UNASSIGN, AUTO_UNASSIGN_ASSIGN, CLAIM, UNCLAIM, ASSIGN, UNASSIGN,
         UNASSIGN_ASSIGN, UNASSIGN_CLAIM, UNCLAIM_ASSIGN);
+
+    /**
+     * A reconfiguration ends by re-running auto-assignment, so its row is named after what that changed, as
+     * in {@code TaskActionAttributesBuilder.buildTaskActionAttribute}; it is Configure only when the assignee
+     * stays.
+     */
+    private static final Set<String> RECONFIGURATION_ACTIONS =
+        Set.of(CONFIGURE, AUTO_ASSIGN, AUTO_UNASSIGN, AUTO_UNASSIGN_ASSIGN);
 
     private static final Set<String> ASSIGN_REQUEST_ACTIONS = Set.of(
         ASSIGN, CLAIM, UNASSIGN, UNCLAIM, UNASSIGN_ASSIGN, UNASSIGN_CLAIM, UNCLAIM_ASSIGN);
@@ -95,8 +105,8 @@ public final class ActionRules {
     }
 
     /**
-     * The history actions a request of this kind can have written. An assign request is named after what
-     * it changed, so it has several.
+     * The history actions a request of this kind can have written. An assign request and a reconfiguration
+     * are named after what they changed, so they have several.
      */
     public static Set<String> actionsWrittenBy(TelemetryKind kind) {
         return switch (kind) {
@@ -108,7 +118,7 @@ public final class ActionRules {
             case CANCEL -> Set.of(CANCEL);
             case WARNING -> Set.of(ADD_WARNING);
             case MARK_RECONFIGURE -> Set.of(MARK_FOR_RECONFIGURE);
-            case RECONFIGURE -> Set.of(CONFIGURE);
+            case RECONFIGURE -> RECONFIGURATION_ACTIONS;
         };
     }
 

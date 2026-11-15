@@ -79,7 +79,8 @@ final class Timeline {
             && reconfigured != null
             && scope.covers(reconfigured)
             && knownRows.stream().noneMatch(
-                row -> ActionRules.CONFIGURE.equals(row.action()) && isNear(reconfigured, row.time()));
+                row -> ActionRules.actionsWrittenBy(TelemetryKind.RECONFIGURE).contains(row.action())
+                    && isNear(reconfigured, row.time()));
     }
 
     /**

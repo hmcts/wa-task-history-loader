@@ -3,9 +3,6 @@
 Rebuilds task history that the Task Management replica database lost while logical replication was down,
 and pushes it back so the reporting tables are correct again.
 
-It follows the approach of `ccd-audit-loader` (pull what happened out of App Insights, load it into the
-database that should have had it) and adds the primary database as a second, exact source.
-
 Everything the tool works out is kept in a work database on your own machine, a throwaway PostgreSQL in
 Docker. The replica is only read until `APPLY` is run with the replica named as its target and an explicit
 switch, and what `APPLY` sends it then is finished rows for its own tables: the tool never creates a schema,

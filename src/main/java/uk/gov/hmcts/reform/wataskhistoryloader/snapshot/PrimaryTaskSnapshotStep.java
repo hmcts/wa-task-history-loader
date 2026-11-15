@@ -73,12 +73,14 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
     }
 
     private void restore(LocalDateTime gapStart, LocalDateTime gapEnd) {
-        LocalDateTime asOf =
-            Objects.requireNonNull(primaryJdbc.queryForObject(PRIMARY_CLOCK, Map.of(), LocalDateTime.class));
+        LocalDateTime asOf = Objects.requireNonNull(primaryJdbc.queryForObject(PRIMARY_CLOCK, Map.of(), LocalDateTime.class));
+
         // One work transaction, so a failed copy leaves the previous snapshot and its as-of time in place.
         Long copied = workTransaction.execute(status -> {
+
             long rows = copier.replace(
                 SNAPSHOT_TABLE, primary, SnapshotQueries.tasksAffectedByTheGap(gapStart, gapEnd));
+
             settings.putAsOf(asOf);
             // Every change in the snapshot was committed before this position. Once replication has passed it,
             // a task the replica still lacks was lost and is not merely late.
