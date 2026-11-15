@@ -39,7 +39,7 @@ class WorkSchemaTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"cft_task_db", "public"})
+    @ValueSource(strings = {"cft_task_db", "analytics", "public"})
     void rejectsTheSchemasThatAreNotAWorkArea(String name) {
         properties.setWorkSchema(name);
 
@@ -58,7 +58,7 @@ class WorkSchemaTest {
     }
 
     @Test
-    void aBacktestWorksInItsOwnSchemaSoItNeverTouchesARestore() {
+    void backtestWorksInItsOwnSchemaSoItNeverTouchesARestore() {
         properties.setCommand(LoaderProperties.Command.BACKTEST);
         properties.setBacktestWorkSchema("history_backtest");
 
@@ -74,11 +74,11 @@ class WorkSchemaTest {
     }
 
     @Test
-    void tellsTheOperatorHowToStartTheWorkDatabaseWhenItCannotBeReached() throws SQLException {
+    void tellsTheOperatorWhereToLookWhenTheWorkDatabaseCannotBeReached() throws SQLException {
         when(work.getConnection()).thenThrow(new SQLException("Connection refused"));
 
         assertThatThrownBy(() -> new WorkSchema(properties, work).create())
             .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("docker compose up -d");
+            .hasMessageContaining("check that Docker is running");
     }
 }

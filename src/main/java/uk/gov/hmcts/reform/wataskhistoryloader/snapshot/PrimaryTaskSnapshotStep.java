@@ -64,7 +64,8 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
     public void run() {
         LocalDateTime gapStart = gapStart();
         LocalDateTime gapEnd = gapEnd(gapStart);
-        LocalDateTime asOf = Objects.requireNonNull(primaryJdbc.queryForObject(PRIMARY_CLOCK, Map.of(), LocalDateTime.class));
+        LocalDateTime asOf = Objects.requireNonNull(
+            primaryJdbc.queryForObject(PRIMARY_CLOCK, Map.of(), LocalDateTime.class));
 
         // One work transaction, so a failed copy leaves the previous snapshot and its as-of time in place.
         Long copied = workTransaction.execute(status -> {

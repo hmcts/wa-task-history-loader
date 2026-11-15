@@ -6,15 +6,24 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Command;
+import uk.gov.hmcts.reform.wataskhistoryloader.schema.ReplicaSchema;
 import uk.gov.hmcts.reform.wataskhistoryloader.schema.WorkSchema;
 
 import java.util.List;
 import java.util.TimeZone;
 
-@SpringBootApplication(exclude = DataSourceAutoConfiguration.class)
+/**
+ * Runs one step. Spring Boot's Docker Compose support first starts the database of docker-compose.yml, and the
+ * step begins by building whatever is missing from it: the work schema and the local replica.
+ *
+ * <p>The databases are set up in DataSourceConfiguration, and Flyway only builds the local replica, so neither
+ * is auto-configured.
+ */
+@SpringBootApplication(exclude = {DataSourceAutoConfiguration.class, FlywayAutoConfiguration.class})
 @SuppressWarnings("HideUtilityClassConstructor") // Spring needs a constructor, its not a utility class
 @Slf4j
 public class Application implements ApplicationRunner {
@@ -24,6 +33,9 @@ public class Application implements ApplicationRunner {
 
     @Autowired
     private WorkSchema workSchema;
+
+    @Autowired
+    private ReplicaSchema localReplicaSchema;
 
     @Autowired
     private List<LoaderStep> steps;
@@ -42,13 +54,14 @@ public class Application implements ApplicationRunner {
                      List.of(Command.values()));
             return;
         }
-        LoaderStep step = steps.stream()
+        final LoaderStep step = steps.stream()
             .filter(candidate -> candidate.command() == command)
             .findFirst()
             .orElseThrow(() -> new IllegalStateException("No step is registered for command " + command));
 
-        log.info("Running {} in {} mode, work schema {}", command, properties.getMode(), workSchema.name());
+        log.info("Running {} in work schema {}", command, workSchema.name());
         workSchema.create();
+        localReplicaSchema.create();
         step.run();
         log.info("Finished {}", command);
     }

@@ -1,36 +1,28 @@
 package uk.gov.hmcts.reform.wataskhistoryloader.support;
 
 import com.zaxxer.hikari.HikariDataSource;
-import org.springframework.core.io.Resource;
-import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.lifecycle.Startables;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
+import uk.gov.hmcts.reform.wataskhistoryloader.schema.ReplicaSchema;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
- * A throwaway PostgreSQL 14 with the real replica schema of wa-task-management-api: the migrations under
- * src/integrationTest/resources/replica-schema are a copy of that repository's
- * src/main/resources/dbreplica/migration (commit 8ca68f4e), run in version order.
+ * A throwaway PostgreSQL 14 with the real replica schema of wa-task-management-api, built by {@link ReplicaSchema}
+ * as the tool builds the local replica: the migrations under src/main/resources/replica-schema are a copy of
+ * that repository's src/main/resources/dbreplica/migration (commit 8ca68f4e).
  *
  * <p>The same server also carries a second database, {@link #PRIMARY_DB}, standing in for the primary. It
- * has only the tasks table, with the same columns as the replica's. A third, {@link #LOCAL_REPLICA_DB}, is
- * the local replica of a trial: the replica schema again, and no rows.
+ * has only the tasks table, with the same columns as the replica's.
  *
  * <p>The work database is a server of its own, as it is for an operator: the image docker-compose.yml
- * starts, with one empty database, {@link #WORK_DB}. Nothing in it can be reached from the replica, so a
+ * starts, with one database, {@link #WORK_DB}. As for an operator, it holds the local replica of a trial, the
+ * replica schema with no rows, beside the work schemas. Nothing in it can be reached from the replica, so a
  * statement that expects a work table there fails.
  *
  * <p>The two containers are shared by every integration test; call {@link #reset} at the start of a test.
@@ -40,14 +32,10 @@ public final class ReplicaDatabase {
     public static final String PRIMARY_DB = "cft_task_db";
     public static final String WORK_DB = "task_history_work";
 
-    public static final String LOCAL_REPLICA_DB = "cft_task_db_local";
-
     private static final String REPLICA_DB = "cft_task_db_replica";
     private static final String TASK_TABLES = """
         truncate cft_task_db.tasks, cft_task_db.task_history, cft_task_db.reportable_task,
                  cft_task_db.task_assignments restart identity""";
-
-    private static final Pattern VERSION = Pattern.compile("V(\\d+)\\.(\\d+)\\.(\\d+)__.*\\.sql");
 
     @SuppressWarnings("resource") // lives for the whole test JVM; Testcontainers' reaper removes it
     private static final PostgreSQLContainer<?> CONTAINER = new PostgreSQLContainer<>("postgres:14")
@@ -58,7 +46,7 @@ public final class ReplicaDatabase {
         .withCommand("postgres", "-c", "wal_level=logical");
 
     @SuppressWarnings("resource")
-    private static final PostgreSQLContainer<?> WORK_CONTAINER = new PostgreSQLContainer<>("postgres:16-alpine")
+    private static final PostgreSQLContainer<?> WORK_CONTAINER = new PostgreSQLContainer<>("postgres:14")
         .withDatabaseName(WORK_DB)
         .withUsername("loader")
         .withPassword("loader");
@@ -66,7 +54,6 @@ public final class ReplicaDatabase {
     private static final Map<String, HikariDataSource> WORK_AREAS = new ConcurrentHashMap<>();
 
     private static HikariDataSource replica;
-    private static HikariDataSource localReplica;
     private static HikariDataSource primary;
     private static HikariDataSource work;
 
@@ -103,9 +90,11 @@ public final class ReplicaDatabase {
         return new JdbcTemplate(primary());
     }
 
-    public static synchronized JdbcTemplate localReplicaJdbc() {
-        start();
-        return new JdbcTemplate(localReplica);
+    /**
+     * The local replica: the cft_task_db schema of the work database.
+     */
+    public static JdbcTemplate localReplicaJdbc() {
+        return workJdbc();
     }
 
     /**
@@ -132,10 +121,11 @@ public final class ReplicaDatabase {
         start();
         connect(registry, "primary", CONTAINER, PRIMARY_DB);
         connect(registry, "replica", CONTAINER, REPLICA_DB);
-        connect(registry, "local-replica", CONTAINER, LOCAL_REPLICA_DB);
         connect(registry, "work", WORK_CONTAINER, WORK_DB);
         registry.add("history-loader.work-schema", () -> workSchema);
         registry.add("history-loader.apply.target", target::name);
+        // Never the operator's own database of docker-compose.yml.
+        registry.add("spring.docker.compose.enabled", () -> false);
     }
 
     private static void connect(DynamicPropertyRegistry registry, String name, PostgreSQLContainer<?> server,
@@ -166,36 +156,16 @@ public final class ReplicaDatabase {
         }
         Startables.deepStart(CONTAINER, WORK_CONTAINER).join();
         work = dataSource(WORK_CONTAINER, WORK_DB, 2);
-        replica = replicaSchemaDataSource(REPLICA_DB, 4);
+        new ReplicaSchema(work).create();
+        replica = dataSource(CONTAINER, REPLICA_DB, 4);
+        new ReplicaSchema(replica).create();
+
         JdbcTemplate replicaJdbc = new JdbcTemplate(replica);
-        replicaJdbc.execute("create role reader");
-        buildReplicaSchema(replicaJdbc);
-
-        replicaJdbc.execute("create database " + LOCAL_REPLICA_DB);
-        localReplica = replicaSchemaDataSource(LOCAL_REPLICA_DB, 2);
-        buildReplicaSchema(new JdbcTemplate(localReplica));
-
         replicaJdbc.execute("create database " + PRIMARY_DB);
         primary = dataSource(CONTAINER, PRIMARY_DB, 4);
         JdbcTemplate primaryJdbc = new JdbcTemplate(primary);
         primaryJdbc.execute("create schema cft_task_db");
         primaryJdbc.execute(primaryTasksDdl(replicaJdbc));
-    }
-
-    private static HikariDataSource replicaSchemaDataSource(String database, int connections) {
-        HikariDataSource dataSource = dataSource(CONTAINER, database, connections);
-        // The migrations name several tables without their schema, as Flyway's default schema allows.
-        dataSource.setConnectionInitSql("set search_path = cft_task_db, public");
-        return dataSource;
-    }
-
-    private static void buildReplicaSchema(JdbcTemplate jdbc) {
-        jdbc.execute("create schema cft_task_db");
-        for (Resource migration : migrations()) {
-            jdbc.execute(read(migration)
-                             .replace("${dbReplicaUserName}", "postgres")
-                             .replace("${dbReaderUsername}", "reader"));
-        }
     }
 
     private static String jdbcUrl(PostgreSQLContainer<?> server, String database) {
@@ -225,35 +195,5 @@ public final class ReplicaDatabase {
               and column_name <> 'report_refresh_request_time'
             order by ordinal_position""", String.class);
         return "create table cft_task_db.tasks (" + String.join(", ", columns) + ", primary key (task_id))";
-    }
-
-    private static List<Resource> migrations() {
-        try {
-            Resource[] found = new PathMatchingResourcePatternResolver()
-                .getResources("classpath:replica-schema/V*.sql");
-            return Arrays.stream(found)
-                .sorted(Comparator.comparing(ReplicaDatabase::version))
-                .toList();
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-    }
-
-    private static long version(Resource migration) {
-        Matcher matcher = VERSION.matcher(String.valueOf(migration.getFilename()));
-        if (!matcher.matches()) {
-            throw new IllegalStateException("Unexpected migration file name: " + migration.getFilename());
-        }
-        return Long.parseLong(matcher.group(1)) * 1_000_000
-            + Long.parseLong(matcher.group(2)) * 1_000
-            + Long.parseLong(matcher.group(3));
-    }
-
-    private static String read(Resource resource) {
-        try {
-            return resource.getContentAsString(StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 }

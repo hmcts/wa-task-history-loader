@@ -11,9 +11,10 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Fills the local replica of a trial (docker-compose.replica.yml). Before a task is applied there, it is given
- * what the replica holds for that task: the task's row, its history and its report records, under the ids
- * they have on the replica. APPLY then finds on the local replica exactly what it would find on the real one.
+ * Fills the local replica of a trial (the cft_task_db schema of the work database). Before a task is applied
+ * there, it is given what the replica holds for that task: the task's row, its history and its report records,
+ * under the ids they have on the replica. APPLY then finds on the local replica exactly what it would find on
+ * the real one.
  *
  * <p>The replica is only read, in one statement, so its four tables are seen as they stand at one moment.
  * Rows travel as JSON, written by the replica and read back by the local replica, as everywhere in this tool.

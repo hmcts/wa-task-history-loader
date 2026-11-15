@@ -1,14 +1,19 @@
-# The work database of the task history loader: a throwaway PostgreSQL on the operator's machine that holds
-# everything the tool works out (snapshot, App Insights events, plan, audit of what was applied).
+# The database of the task history loader: a throwaway PostgreSQL on the operator's machine, version 14 as the
+# real replica is. One database, one schema per job:
 #
-#   docker compose up -d      start it
+#   task_history_restore, task_history_backtest   the work schemas: everything the tool works out (snapshot,
+#                                                  App Insights events, plan, audit of what was applied)
+#   cft_task_db                                    the local replica: where a trial of APPLY and ROLLBACK writes
+#
+# Every step starts it and builds any schema that is missing, so nothing needs starting by hand.
+#
 #   docker compose down       stop it; the data stays in the volume
 #   docker compose down -v    throw it away
 #
 # Keep it until the restore has been accepted: ROLLBACK works from the audit stored here.
 services:
   work-db:
-    image: postgres:16-alpine
+    image: postgres:14
     environment:
       POSTGRES_DB: ${WORK_DB_NAME:-task_history_loader}
       POSTGRES_USER: ${WORK_DB_USERNAME:-loader}
@@ -17,12 +22,13 @@ services:
       # Reachable from this machine only.
       - "127.0.0.1:${WORK_DB_PORT:-5440}:5432"
     volumes:
-      - work-db-data:/var/lib/postgresql/data
+      # Named after the major version: a data directory only opens with the version that wrote it.
+      - work-db-data-14:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -h localhost -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 2s
       timeout: 2s
       retries: 30
 
 volumes:
-  work-db-data:
+  work-db-data-14:

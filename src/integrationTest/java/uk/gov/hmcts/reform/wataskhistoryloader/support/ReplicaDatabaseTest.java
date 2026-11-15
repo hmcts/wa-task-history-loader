@@ -6,14 +6,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ReplicaDatabaseTest {
 
+    private static final String HISTORY_TRIGGERS = """
+        select count(*) from pg_trigger
+        where tgrelid = 'cft_task_db.tasks'::regclass and not tgisinternal and tgenabled = 'A'""";
+
     @Test
     void replicaHasTheRealHistoryTriggers() {
-        Integer triggers = ReplicaDatabase.replicaJdbc().queryForObject("""
-            select count(*) from pg_trigger
-            where tgrelid = 'cft_task_db.tasks'::regclass and not tgisinternal and tgenabled = 'A'""",
-            Integer.class);
+        assertThat(ReplicaDatabase.replicaJdbc().queryForObject(HISTORY_TRIGGERS, Integer.class)).isEqualTo(5);
+    }
 
-        assertThat(triggers).isEqualTo(5);
+    @Test
+    void localReplicaInTheWorkDatabaseHasTheRealHistoryTriggers() {
+        assertThat(ReplicaDatabase.localReplicaJdbc().queryForObject(HISTORY_TRIGGERS, Integer.class)).isEqualTo(5);
     }
 
     @Test
@@ -23,13 +27,5 @@ class ReplicaDatabaseTest {
             where table_schema = 'cft_task_db' and table_name = 'tasks'""", Integer.class);
 
         assertThat(columns).isEqualTo(43);
-    }
-
-    @Test
-    void workDatabaseHoldsNoneOfTheTaskTables() {
-        Integer taskSchemas = ReplicaDatabase.workJdbc().queryForObject(
-            "select count(*) from information_schema.schemata where schema_name = 'cft_task_db'", Integer.class);
-
-        assertThat(taskSchemas).isZero();
     }
 }

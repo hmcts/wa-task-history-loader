@@ -138,7 +138,7 @@ class PlanStepTest {
     }
 
     @Test
-    void aBacktestPlanLoadsBacktestEvidenceWithTheResolvedSettings() {
+    void backtestPlanLoadsBacktestEvidenceWithTheResolvedSettings() {
         settingsAndCalibrationAreAvailable();
         when(planRepository.nextTaskIds("", 2)).thenReturn(List.of("t1"));
         when(planRepository.nextTaskIds("t1", 2)).thenReturn(List.of());

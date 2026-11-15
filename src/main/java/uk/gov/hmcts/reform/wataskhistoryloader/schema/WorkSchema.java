@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.DataSourceConfiguration;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 
+import java.util.Set;
 import java.util.regex.Pattern;
 import javax.sql.DataSource;
 
@@ -23,7 +24,8 @@ import javax.sql.DataSource;
 public class WorkSchema {
 
     private static final Pattern SAFE_NAME = Pattern.compile("[a-z_][a-z0-9_]{0,62}");
-    private static final String TASK_SCHEMA = "cft_task_db";
+    /** The schemas of the local replica, which shares the work database, and the default one. */
+    private static final Set<String> NOT_A_WORK_AREA = Set.of("cft_task_db", "analytics", "public");
 
     private final String name;
     private final DataSource work;
@@ -45,8 +47,8 @@ public class WorkSchema {
             new JdbcTemplate(work).execute("create schema if not exists " + name);
         } catch (CannotGetJdbcConnectionException e) {
             throw new IllegalStateException(
-                "The work database cannot be reached. Start it with \"docker compose up -d\", or point"
-                    + " history-loader.work at the database to use.", e);
+                "The work database cannot be reached. A step starts it from docker-compose.yml: check that"
+                    + " Docker is running, or point history-loader.work at the database to use.", e);
         }
         new ResourceDatabasePopulator(new ClassPathResource("sql/work_schema.sql")).execute(work);
         log.info("Work schema {} is ready", name);
@@ -57,7 +59,7 @@ public class WorkSchema {
             throw new IllegalArgumentException(
                 "The work schema must be a plain lower-case identifier, but was: " + candidate);
         }
-        if (TASK_SCHEMA.equals(candidate) || "public".equals(candidate)) {
+        if (NOT_A_WORK_AREA.contains(candidate)) {
             throw new IllegalArgumentException("The work schema must not be " + candidate);
         }
         return candidate;

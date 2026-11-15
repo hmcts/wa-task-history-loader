@@ -84,8 +84,8 @@ public class LoaderProperties {
 
     public enum Target {
         /**
-         * The local replica in Docker (docker-compose.replica.yml): an end-to-end trial. Each task's rows are
-         * copied there from the replica first, and the replica itself is only read.
+         * The local replica, the cft_task_db schema of the work database: an end-to-end trial. Each task's rows
+         * are copied there from the replica first, and the replica itself is only read.
          */
         LOCAL,
         /**

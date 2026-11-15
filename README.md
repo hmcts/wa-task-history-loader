@@ -4,13 +4,14 @@ Rebuilds task history that the Task Management replica database lost while logic
 and pushes it back so the reporting tables are correct again.
 
 Everything the tool works out is kept in a work database on your own machine, a throwaway PostgreSQL in
-Docker. The replica is only read until `APPLY` is run with the replica named as its target and an explicit
+Docker that every step starts and builds for itself. The replica is only read until `APPLY` is run with the replica named as its target and an explicit
 switch, and what `APPLY` sends it then is finished rows for its own tables: the tool never creates a schema,
 a table or a function there, not even a temporary one. Until both are set, the tool's connections to the
 replica are read-only, so the database itself refuses a write.
 
-Left to itself, `APPLY` is a trial: the plan, made from the real replica, is applied to a second database
-in Docker, the local replica, so the whole run can be seen end to end before the replica is touched.
+Left to itself, `APPLY` is a trial: the plan, made from the real replica, is applied to the local replica, a
+copy of the replica schema in that same database, so the whole run can be seen end to end before the replica
+is touched.
 
 ## The problem it solves
 
@@ -67,14 +68,20 @@ One step runs per start: `--history-loader.command=<STEP>`. The command alone de
 
 ### The work database
 
-```bash
-docker compose up -d
-```
+Every step starts it before it does anything else: Spring Boot runs `docker compose up --wait` on
+`docker-compose.yml`, in the directory the tool is run from, and leaves the database running. It is
+PostgreSQL 14, as the replica is, on `localhost:5440`, database `task_history_loader`, reachable from this
+machine only. The step then builds whatever is missing in it, so the first step on a new machine builds it all
+and later ones find it ready:
 
-starts it: PostgreSQL 16 on `localhost:5440`, database `task_history_loader`, reachable from this machine
-only. A restore uses one schema of it (`history-loader.work-schema`, default `task_history_restore`) and
-`BACKTEST` another (`history-loader.backtest-work-schema`, default `task_history_backtest`), so a back-test
-and a restore sit side by side and never touch each other's work. Everything in it can be read with plain SQL before anything is applied:
+| Schema | What it holds | Built by |
+|---|---|---|
+| `task_history_restore` (`history-loader.work-schema`) | Everything a restore works out | `sql/work_schema.sql` |
+| `task_history_backtest` (`history-loader.backtest-work-schema`) | The same for `BACKTEST` | `sql/work_schema.sql` |
+| `cft_task_db` (and `analytics`) | The [local replica](#the-trial-on-the-local-replica) | Flyway, from the replica's own migrations |
+
+A back-test and a restore sit side by side and never touch each other's work. Everything can be read with
+plain SQL before anything is applied:
 
 ```bash
 docker compose exec work-db psql -U loader task_history_loader
@@ -82,7 +89,7 @@ docker compose exec work-db psql -U loader task_history_loader
 
 Keep it until the restore has been accepted. It holds the audit of what `APPLY` changed and the report
 records as they were before, and `ROLLBACK` works from those alone. `docker compose down` stops the
-database and keeps the data; `docker compose down -v` throws it away.
+database and keeps the data; `docker compose down -v` throws it away, the local replica with it.
 
 Whole rows of the task tables are stored there as JSON, written by the database they come from and read
 back by the replica, so the tool does not depend on the exact columns of either side.
@@ -133,9 +140,7 @@ Run them in order. Each is a reason to stop.
 
 ## Running it
 
-```bash
-docker compose up -d
-```
+Docker must be running, and the tool is run from this directory, where `docker-compose.yml` is.
 
 ```bash
 ./gradlew bootJar
@@ -147,7 +152,7 @@ Connection settings come from the environment:
 |---|---|
 | `PRIMARY_DB_HOST`, `PRIMARY_DB_PORT`, `PRIMARY_DB_NAME`, `PRIMARY_DB_USERNAME`, `PRIMARY_DB_PASSWORD`, `PRIMARY_DB_OPTIONS` | Primary; only ever read |
 | `REPLICA_DB_HOST`, `REPLICA_DB_PORT`, `REPLICA_DB_NAME`, `REPLICA_DB_USERNAME`, `REPLICA_DB_PASSWORD`, `REPLICA_DB_OPTIONS` | Replica; read access to `cft_task_db`, and for `APPLY` and `ROLLBACK` with `apply.target=REPLICA` write access to its tables. No right to create anything is needed |
-| `WORK_DB_HOST`, `WORK_DB_PORT`, `WORK_DB_NAME`, `WORK_DB_USERNAME`, `WORK_DB_PASSWORD` | Work database. The defaults are those of `docker-compose.yml`, which reads the same variables, so nothing needs setting |
+| `WORK_DB_HOST`, `WORK_DB_PORT`, `WORK_DB_NAME`, `WORK_DB_USERNAME`, `WORK_DB_PASSWORD` | Work database, and with it the local replica. The defaults are those of `docker-compose.yml`, which reads the same variables, so nothing needs setting. For a database not started from `docker-compose.yml`, add `--spring.docker.compose.enabled=false` |
 | `APP_INSIGHTS_APP_ID` | Application ID of the App Insights resource holding "WA Task Management" |
 | `APP_INSIGHTS_API_KEY` or `APP_INSIGHTS_BEARER_TOKEN` | One of the two. A token: `az account get-access-token --resource https://api.applicationinsights.io --query accessToken -o tsv` |
 
@@ -229,18 +234,16 @@ does not reverse:
   written for it since. It goes back to having its updates skipped.
 
 Run `PLAN` again after a rollback. When the restore is accepted and rollback is no longer wanted,
-`docker compose down -v` removes the work database. Nothing is left to clean up on the replica.
+`docker compose down -v` removes the work database and the local replica. Nothing is left to clean up on
+the replica.
 
 ### The trial on the local replica
 
-```bash
-docker compose -f docker-compose.replica.yml up -d --wait
-```
-
-starts the local replica on `localhost:5441`: PostgreSQL 14, as the real one is, database
-`cft_task_db_replica`, user and password `loader`. Its first start builds the real replica schema from
-`src/integrationTest/resources/replica-schema`, so the tables, the triggers on `tasks` and the report
-functions are the replica's own. It starts with no rows, and nothing replicates into it.
+The local replica is the `cft_task_db` schema of the work database, built at the start of every step that
+finds it missing or behind. Flyway builds it from `src/main/resources/replica-schema`, a copy of the real
+replica's migrations, as it builds the real replica, so the tables, the triggers on `tasks` and the report
+functions are the replica's own. It starts with no rows, and nothing replicates into it. It needs no settings
+of its own: it is reached with those of the work database.
 
 `SNAPSHOT`, `EXTRACT`, `PLAN` and `REPORT` run as always: the plan is made from the real replica. Then:
 
@@ -255,10 +258,10 @@ the replica holds for them into the local replica: their `tasks` rows, their his
 records, under the same ids, read in one statement. Then it applies the plan there exactly as it would to
 the replica, so the local replica ends up holding, for those tasks, what the replica would hold.
 
-Look at the result:
+Look at the result, in the `cft_task_db` schema:
 
 ```bash
-docker compose -f docker-compose.replica.yml exec replica-db psql -U loader cft_task_db_replica
+docker compose exec work-db psql -U loader task_history_loader
 ```
 
 and undo it, which is a trial of `ROLLBACK` as well:
@@ -288,9 +291,14 @@ What the trial does not show: how long `APPLY` takes against the replica over th
 replica's login may write to its tables, and how `APPLY` shares a task's row lock with replication, since
 nothing else writes to the local replica.
 
-`docker compose -f docker-compose.replica.yml down -v` throws the local replica away. It is a Compose
-project of its own, so the work database is not touched. If a trial was still applied to it, run
-`ROLLBACK` on the new, empty one to clear the trial's audit.
+To throw the local replica away and keep the work schemas, drop its schemas; the next step builds it again,
+empty:
+
+```sql
+drop schema cft_task_db, analytics cascade;
+```
+
+If a trial was still applied to it, run `ROLLBACK` on the new, empty one to clear the trial's audit.
 
 ## Looking at the plan with SQL
 
@@ -364,23 +372,23 @@ overstates their time error and user mismatches. Read the figures for repeated a
 ./gradlew check
 ```
 
-runs checkstyle, the unit tests and the integration tests. The integration tests start two containers in
-Docker. One is PostgreSQL 14 with the real replica schema: `src/integrationTest/resources/replica-schema`
-is a copy of `src/main/resources/dbreplica/migration` from wa-task-management-api (commit 8ca68f4e);
-refresh the copy when that schema changes. The other is the work database, on the image
-`docker-compose.yml` starts. Being a separate server, it proves that no step expects a work table on the
-replica, and one test compares every schema, table, function and type of the replica before and after a
-whole restore and rollback. The first container also carries a second database with the replica schema,
-which plays the local replica: a trial is planned from one and applied to the other, and the test compares
-every row of the replica before and after.
+runs checkstyle, the unit tests and the integration tests. The integration tests start two containers of
+their own in Docker; they never use the database of `docker-compose.yml`. One is PostgreSQL 14 with the real
+replica schema, built by the same Flyway code as the local replica: `src/main/resources/replica-schema` is a
+copy of `src/main/resources/dbreplica/migration` from wa-task-management-api (commit 8ca68f4e); refresh the
+copy when that schema changes, and the next step brings the local replica up to date. The other is the work
+database, on the image `docker-compose.yml` starts, holding the local replica as an operator's does. Being a
+separate server, it proves that no step expects a work table on the replica, and one test compares every
+schema, table, function and type of the replica before and after a whole restore and rollback. A trial is
+planned from the replica and applied to the local replica, and the test compares every row of the replica
+before and after.
 
 ## Project layout
 
 Created from [hmcts/spring-boot-template](https://github.com/hmcts/spring-boot-template). The web layer was
 removed: this is a command-line job (`spring.main.web-application-type: none`). The `charts`,
 `infrastructure`, `Dockerfile` and Jenkins files are the template's and are not configured for this job.
-`docker-compose.yml` is the work database; `docker-compose.replica.yml` and `docker/replica-schema.sh` are
-the local replica.
+`docker-compose.yml` is the one database on your machine: the work schemas and the local replica.
 
 | Package | Role |
 |---|---|
@@ -389,4 +397,4 @@ the local replica.
 | `plan` | `PLAN`: the timeline walk (`HistoryPlanner`), Task Management's action rules, calibration |
 | `apply` | `APPLY` and `ROLLBACK`. `ReplicaWriter` holds every statement that changes the replica; `TaskRestorer` runs one task in one replica transaction and keeps the audit; `ApplyRepository` is the work database's side; `LocalReplicaCopier` gives the local replica the replica's rows of the tasks a trial is about to apply |
 | `report` | `REPORT` and `BACKTEST` |
-| `schema` | The work database: its tables (`sql/work_schema.sql`) and the `COPY` that brings rows into them |
+| `schema` | The work database: its tables (`sql/work_schema.sql`), the local replica's schema (`ReplicaSchema`, from `replica-schema`) and the `COPY` that brings rows into work tables |

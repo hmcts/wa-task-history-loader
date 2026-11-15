@@ -5,6 +5,14 @@ spring:
     import: "optional:configtree:/mnt/secrets/wa/"
   application:
     name: WA Task History Loader
+  # Every step starts the database of docker-compose.yml, in the directory the tool runs from, and leaves it
+  # running. "docker compose up" runs every time, so a change to docker-compose.yml takes effect at the next
+  # step. Set spring.docker.compose.enabled=false when history-loader.work names a database of your own.
+  docker:
+    compose:
+      lifecycle-management: start-only
+      start:
+        skip: never
 
 azure:
   application-insights:
@@ -48,15 +56,9 @@ history-loader:
     username: ${REPLICA_DB_USERNAME:}
     password: ${REPLICA_DB_PASSWORD:}
     maximum-pool-size: 2
-  # The local replica a trial writes to instead of the replica. The values are those of
-  # docker-compose.replica.yml: start it with "docker compose -f docker-compose.replica.yml up -d --wait".
-  local-replica:
-    jdbc-url: jdbc:postgresql://localhost:5441/cft_task_db_replica
-    username: loader
-    password: loader
-    maximum-pool-size: 2
-  # The throwaway database on this machine that holds everything the tool works out. The defaults are those
-  # of docker-compose.yml: start it with "docker compose up -d".
+  # The throwaway database on this machine. It holds everything the tool works out, in the work schemas, and
+  # the local replica a trial writes to instead of the replica, in its cft_task_db schema. The defaults are
+  # those of docker-compose.yml.
   work:
     jdbc-url: jdbc:postgresql://${WORK_DB_HOST:localhost}:${WORK_DB_PORT:5440}/${WORK_DB_NAME:task_history_loader}
     username: ${WORK_DB_USERNAME:loader}

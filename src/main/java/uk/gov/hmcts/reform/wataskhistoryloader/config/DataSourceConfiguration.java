@@ -14,11 +14,13 @@ import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
 import javax.sql.DataSource;
 
 /**
- * Four databases. The primary is only ever read. The replica is read, and changed by APPLY and ROLLBACK
- * alone, in its own cft_task_db tables: this tool creates nothing there. In a trial the local replica
- * (see docker-compose.replica.yml) takes those changes in its place, and the replica is only read. Everything
- * the tool works out on the way is kept in the work database, a throwaway PostgreSQL on the operator's
- * machine (see docker-compose.yml).
+ * Three databases. The primary is only ever read. The replica is read, and changed by APPLY and ROLLBACK
+ * alone, in its own cft_task_db tables: this tool creates nothing there. Everything the tool works out on the
+ * way is kept in the work database, a throwaway PostgreSQL on the operator's machine (see docker-compose.yml).
+ *
+ * <p>The local replica is the replica schema, cft_task_db, in the work database. In a trial it takes the changes
+ * of APPLY and ROLLBACK in the replica's place, and the replica is only read. It has a pool of its own, so it
+ * commits apart from the work schema, as the replica does.
  */
 @Configuration
 public class DataSourceConfiguration {
@@ -49,7 +51,7 @@ public class DataSourceConfiguration {
     }
 
     @Bean(LOCAL_REPLICA)
-    @ConfigurationProperties("history-loader.local-replica")
+    @ConfigurationProperties("history-loader.work")
     public HikariDataSource localReplicaDataSource(LoaderProperties properties) {
         HikariDataSource dataSource = pool(LOCAL_REPLICA);
         waitBrieflyForLocks(dataSource, properties);

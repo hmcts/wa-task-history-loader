@@ -144,6 +144,11 @@ dependencies {
   implementation group: 'org.springframework.boot', name: 'spring-boot-starter-json'
   implementation group: 'org.springframework.boot', name: 'spring-boot-starter-jdbc'
   implementation group: 'org.postgresql', name: 'postgresql'
+  // Starts the database of docker-compose.yml when a step starts.
+  implementation group: 'org.springframework.boot', name: 'spring-boot-docker-compose'
+  // Builds the local replica from the replica's own migrations, as on the real replica.
+  implementation group: 'org.flywaydb', name: 'flyway-core'
+  runtimeOnly group: 'org.flywaydb', name: 'flyway-database-postgresql'
 
   implementation group: 'com.github.hmcts.java-logging', name: 'logging', version: '8.0.0'
 
