@@ -15,7 +15,6 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -23,7 +22,6 @@ class PlanSettingsFactoryTest {
 
     private static final LocalDateTime GAP_START = LocalDateTime.parse("2026-11-03T14:08:00");
     private static final LocalDateTime GAP_END = LocalDateTime.parse("2026-11-10T09:00:00");
-    private static final LocalDateTime PROPERTY_AS_OF = LocalDateTime.parse("2026-11-12T10:00:00");
     private static final LocalDateTime STORED_AS_OF = LocalDateTime.parse("2026-11-12T11:30:00");
 
     @Mock
@@ -77,22 +75,20 @@ class PlanSettingsFactoryTest {
     }
 
     @Test
-    void theAsOfFromThePropertiesWinsOverTheStoredOne() {
-        properties.setAsOf(PROPERTY_AS_OF);
-
-        PlanSettings settings = factory.create();
-
-        assertThat(settings.asOf()).isEqualTo(PROPERTY_AS_OF);
-        verifyNoInteractions(settingRepository);
-    }
-
-    @Test
-    void fallsBackToTheAsOfStoredBySnapshot() {
+    void usesTheAsOfStoredBySnapshot() {
         when(settingRepository.findAsOf()).thenReturn(Optional.of(STORED_AS_OF));
 
         PlanSettings settings = factory.create();
 
         assertThat(settings.asOf()).isEqualTo(STORED_AS_OF);
+    }
+
+    @Test
+    void ignoresTheConfiguredAsOfWhichOnlyABacktestSnapshotUses() {
+        properties.setAsOf(STORED_AS_OF.plusDays(1));
+        when(settingRepository.findAsOf()).thenReturn(Optional.of(STORED_AS_OF));
+
+        assertThat(factory.create().asOf()).isEqualTo(STORED_AS_OF);
     }
 
     @Test
@@ -106,7 +102,7 @@ class PlanSettingsFactoryTest {
 
     @Test
     void rejectsAnAsOfBeforeTheGapEnded() {
-        properties.setAsOf(GAP_END.minusSeconds(1));
+        when(settingRepository.findAsOf()).thenReturn(Optional.of(GAP_END.minusSeconds(1)));
 
         assertThatThrownBy(() -> factory.create())
             .isInstanceOf(IllegalStateException.class)
@@ -116,14 +112,14 @@ class PlanSettingsFactoryTest {
 
     @Test
     void acceptsAnAsOfExactlyAtTheGapEnd() {
-        properties.setAsOf(GAP_END);
+        when(settingRepository.findAsOf()).thenReturn(Optional.of(GAP_END));
 
         assertThat(factory.create().asOf()).isEqualTo(GAP_END);
     }
 
     @Test
     void carriesThePlanningPropertiesIntoThePlanSettings() {
-        properties.setAsOf(PROPERTY_AS_OF);
+        when(settingRepository.findAsOf()).thenReturn(Optional.of(STORED_AS_OF));
         LoaderProperties.Planning planning = properties.getPlanning();
         planning.setMatchTolerance(Duration.ofSeconds(7));
         planning.setSettlePeriod(Duration.ofMinutes(42));
@@ -134,7 +130,7 @@ class PlanSettingsFactoryTest {
         PlanSettings settings = factory.create();
 
         assertThat(settings).isEqualTo(new PlanSettings(
-            GAP_START, GAP_END, PROPERTY_AS_OF, Duration.ofSeconds(7), Duration.ofMinutes(42), false, false,
+            GAP_START, GAP_END, STORED_AS_OF, Duration.ofSeconds(7), Duration.ofMinutes(42), false, false,
             false));
     }
 }

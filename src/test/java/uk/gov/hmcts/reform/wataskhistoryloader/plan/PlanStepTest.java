@@ -126,16 +126,27 @@ class PlanStepTest {
     }
 
     @Test
-    void loadsEvidenceForEachBatchWithTheResolvedSettingsAndMode() {
+    void thePlanCommandLoadsRestoreEvidence() {
         settingsAndCalibrationAreAvailable();
-        properties.setMode(LoaderProperties.Mode.BACKTEST);
         when(planRepository.nextTaskIds("", 2)).thenReturn(List.of("t1"));
         when(planRepository.nextTaskIds("t1", 2)).thenReturn(List.of());
-        stubEvidence(List.of("t1"), LoaderProperties.Mode.BACKTEST);
+        stubEvidence(List.of("t1"));
 
         step.run();
 
-        verify(planRepository).loadEvidence(List.of("t1"), SETTINGS, LoaderProperties.Mode.BACKTEST);
+        verify(planRepository).loadEvidence(List.of("t1"), SETTINGS, PlanMode.RESTORE);
+    }
+
+    @Test
+    void aBacktestPlanLoadsBacktestEvidenceWithTheResolvedSettings() {
+        settingsAndCalibrationAreAvailable();
+        when(planRepository.nextTaskIds("", 2)).thenReturn(List.of("t1"));
+        when(planRepository.nextTaskIds("t1", 2)).thenReturn(List.of());
+        stubEvidence(List.of("t1"), PlanMode.BACKTEST);
+
+        step.plan(PlanMode.BACKTEST);
+
+        verify(planRepository).loadEvidence(List.of("t1"), SETTINGS, PlanMode.BACKTEST);
     }
 
     @Test
@@ -172,10 +183,10 @@ class PlanStepTest {
     }
 
     private void stubEvidence(List<String> taskIds) {
-        stubEvidence(taskIds, LoaderProperties.Mode.RESTORE);
+        stubEvidence(taskIds, PlanMode.RESTORE);
     }
 
-    private void stubEvidence(List<String> taskIds, LoaderProperties.Mode mode) {
+    private void stubEvidence(List<String> taskIds, PlanMode mode) {
         Map<String, TaskEvidence> evidence = new HashMap<>();
         taskIds.forEach(taskId -> evidence.put(taskId, createdAfterTheGap(taskId)));
         when(planRepository.loadEvidence(taskIds, SETTINGS, mode)).thenReturn(evidence);

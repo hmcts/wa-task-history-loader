@@ -10,14 +10,15 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import uk.gov.hmcts.reform.wataskhistoryloader.Application;
-import uk.gov.hmcts.reform.wataskhistoryloader.apply.ApplyStep;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
-import uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanStep;
 import uk.gov.hmcts.reform.wataskhistoryloader.schema.WorkSchema;
-import uk.gov.hmcts.reform.wataskhistoryloader.snapshot.PrimaryTaskSnapshotStep;
 import uk.gov.hmcts.reform.wataskhistoryloader.support.ReplicaDatabase;
 import uk.gov.hmcts.reform.wataskhistoryloader.support.TaskChanges.Change;
+import uk.gov.hmcts.reform.wataskhistoryloader.telemetry.AppInsightsClient;
+import uk.gov.hmcts.reform.wataskhistoryloader.telemetry.QueryResponse;
+import uk.gov.hmcts.reform.wataskhistoryloader.telemetry.Table;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
@@ -28,6 +29,8 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 import static uk.gov.hmcts.reform.wataskhistoryloader.support.TaskChanges.SYSTEM_USER;
 import static uk.gov.hmcts.reform.wataskhistoryloader.support.TaskChanges.replicated;
 
@@ -35,7 +38,8 @@ import static uk.gov.hmcts.reform.wataskhistoryloader.support.TaskChanges.replic
  * A back-test over real history made by the replica's own triggers. The gap is an intact period: the test
  * knows the true rows, so it can say how many the rebuild recovers, and that replica data is never touched.
  * APPLY is left switched off, as it is for every run that is not meant to change the replica, so the
- * replica's connections refuse writes.
+ * replica's connections refuse writes. The App Insights records are put in the work database directly, so the
+ * query API answers with nothing.
  */
 @SpringBootTest(classes = Application.class)
 class BacktestIntegrationTest {
@@ -54,13 +58,9 @@ class BacktestIntegrationTest {
     @Autowired
     private WorkSchema workSchema;
     @Autowired
-    private PrimaryTaskSnapshotStep snapshotStep;
-    @Autowired
-    private PlanStep planStep;
-    @Autowired
     private BacktestStep backtestStep;
-    @Autowired
-    private ApplyStep applyStep;
+    @MockitoBean
+    private AppInsightsClient appInsights;
     @Autowired
     @Qualifier("replicaJdbc")
     private NamedParameterJdbcTemplate replicaJdbc;
@@ -80,20 +80,18 @@ class BacktestIntegrationTest {
     void setUp() {
         ReplicaDatabase.reset(SCHEMA);
         workSchema.create();
-        properties.setMode(LoaderProperties.Mode.BACKTEST);
         properties.setGapStart(GAP_START);
         properties.setGapEnd(GAP_END);
         properties.setAsOf(AS_OF);
         // The test triggers write one creation row, whereas production writes two, which the default duplicates.
         properties.getPlanning().setDuplicateCreationRow(false);
         realHistory();
+        when(appInsights.query(anyString())).thenReturn(
+            new QueryResponse(List.of(new Table("PrimaryResult", List.of(), List.of())), null));
     }
 
     @Test
     void scoresTheRebuiltRowsAgainstTheHiddenRealRowsForEachAction() {
-        snapshotStep.run();
-        planStep.run();
-
         backtestStep.run();
 
         assertThat(work.queryForList("""
@@ -110,9 +108,6 @@ class BacktestIntegrationTest {
 
     @Test
     void rebuiltRowsThatMatchAreOnTheSameSecondAsTheRealOnes() {
-        snapshotStep.run();
-        planStep.run();
-
         backtestStep.run();
 
         assertThat(work.queryForObject(
@@ -124,8 +119,6 @@ class BacktestIntegrationTest {
     void theWholeBacktestLeavesEveryReplicaTableExactlyAsItWas() {
         final Map<String, List<Map<String, Object>>> before = replicaTables();
 
-        snapshotStep.run();
-        planStep.run();
         backtestStep.run();
 
         assertThat(replicaTables()).isEqualTo(before);
@@ -140,20 +133,6 @@ class BacktestIntegrationTest {
         assertThatThrownBy(() -> replicaTransaction.executeWithoutResult(status ->
             replicaJdbc.getJdbcOperations().execute("create table cft_task_db.left_behind (id integer)")))
             .hasMessageContaining("read-only transaction");
-    }
-
-    @Test
-    void applyRefusesToRunInBacktestModeAndChangesNothing() {
-        snapshotStep.run();
-        planStep.run();
-        backtestStep.run();
-        Map<String, List<Map<String, Object>>> before = replicaTables();
-
-        assertThatThrownBy(() -> applyStep.run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("APPLY only runs in RESTORE mode");
-
-        assertThat(replicaTables()).isEqualTo(before);
     }
 
     /**

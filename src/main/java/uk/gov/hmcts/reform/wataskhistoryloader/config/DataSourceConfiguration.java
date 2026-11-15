@@ -61,7 +61,7 @@ public class DataSourceConfiguration {
     public HikariDataSource workDataSource(LoaderProperties properties) {
         HikariDataSource dataSource = pool(WORK);
         // SQL names the work tables without a schema; the connection says which work area they are in.
-        dataSource.setSchema(properties.getWorkSchema());
+        dataSource.setSchema(properties.workSchemaInUse());
         return dataSource;
     }
 

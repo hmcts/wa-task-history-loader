@@ -58,7 +58,7 @@ class PrimaryTaskSnapshotStepTest {
 
         assertThatThrownBy(step::run)
             .isInstanceOf(IllegalStateException.class)
-            .hasMessage("history-loader.gap-start is required for the SNAPSHOT step; "
+            .hasMessage("history-loader.gap-start is required; "
                             + "set it, for example with --history-loader.gap-start=2026-11-03T14:08:00");
         verifyNoInteractions(primaryJdbc, primary, replica, workTransaction, copier, settings);
     }
@@ -69,7 +69,7 @@ class PrimaryTaskSnapshotStepTest {
 
         assertThatThrownBy(step::run)
             .isInstanceOf(IllegalStateException.class)
-            .hasMessageStartingWith("history-loader.gap-end is required for the SNAPSHOT step");
+            .hasMessageStartingWith("history-loader.gap-end is required");
         verifyNoInteractions(primaryJdbc, primary, replica, workTransaction, copier, settings);
     }
 
@@ -87,24 +87,22 @@ class PrimaryTaskSnapshotStepTest {
 
     @Test
     void backtestNeedsAsOf() {
-        properties.setMode(LoaderProperties.Mode.BACKTEST);
         properties.setGapStart(GAP_START);
         properties.setGapEnd(GAP_END);
 
-        assertThatThrownBy(step::run)
+        assertThatThrownBy(step::rebuildFromReplicaHistory)
             .isInstanceOf(IllegalStateException.class)
-            .hasMessageStartingWith("history-loader.as-of is required for the SNAPSHOT step");
+            .hasMessageStartingWith("history-loader.as-of is required");
         verifyNoInteractions(primaryJdbc, primary, replica, workTransaction, copier, settings);
     }
 
     @Test
     void backtestAsOfMustNotBeBeforeGapEnd() {
-        properties.setMode(LoaderProperties.Mode.BACKTEST);
         properties.setGapStart(GAP_START);
         properties.setGapEnd(GAP_END);
         properties.setAsOf(GAP_END.minusNanos(1_000));
 
-        assertThatThrownBy(step::run)
+        assertThatThrownBy(step::rebuildFromReplicaHistory)
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("history-loader.as-of (2026-11-04T08:59:59.999999) must not be before "
                             + "history-loader.gap-end (2026-11-04T09:00)");

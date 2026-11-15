@@ -23,12 +23,13 @@ azure:
     ingestion-delay: 10m
 
 history-loader:
-  # One of: SNAPSHOT, EXTRACT, PLAN, REPORT, BACKTEST, APPLY, ROLLBACK. Nothing runs without it.
+  # The restore steps: SNAPSHOT, EXTRACT, PLAN, REPORT, APPLY, ROLLBACK.
+  # BACKTEST is a whole back-test in one run: it hides an intact period, rebuilds it and compares; it never
+  # changes data. Nothing runs without a command.
   command: ${LOADER_COMMAND:NONE}
-  # RESTORE rebuilds the real gap. BACKTEST hides an intact period, rebuilds it and compares; it never changes data.
-  mode: ${LOADER_MODE:RESTORE}
-  # Schema of the work database that holds this run's working tables.
+  # Schemas of the work database that hold the working tables of a restore and of a back-test.
   work-schema: ${LOADER_WORK_SCHEMA:task_history_restore}
+  backtest-work-schema: ${LOADER_BACKTEST_WORK_SCHEMA:task_history_backtest}
   # UTC, for example 2026-11-05T09:12:44
   gap-start: ${LOADER_GAP_START:}
   gap-end: ${LOADER_GAP_END:}

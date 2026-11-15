@@ -50,6 +50,10 @@ public class PlanStep implements LoaderStep {
 
     @Override
     public void run() {
+        plan(PlanMode.RESTORE);
+    }
+
+    public void plan(PlanMode mode) {
         PlanSettings settings = settingsFactory.create();
         Calibration calibration = calibrate(settings);
         HistoryPlanner planner = new HistoryPlanner(settings, calibration);
@@ -64,7 +68,7 @@ public class PlanStep implements LoaderStep {
         List<String> taskIds = planRepository.nextTaskIds(lastTaskId, properties.getPlanning().getBatchSize());
 
         while (!taskIds.isEmpty()) {
-            Map<String, TaskEvidence> evidence = planRepository.loadEvidence(taskIds, settings, properties.getMode());
+            Map<String, TaskEvidence> evidence = planRepository.loadEvidence(taskIds, settings, mode);
             List<TaskPlan> plans = taskIds.stream().map(evidence::get).map(planner::plan).toList();
             workTransaction.executeWithoutResult(status -> planRepository.save(plans));
 

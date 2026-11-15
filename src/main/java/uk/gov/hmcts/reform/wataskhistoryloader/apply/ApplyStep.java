@@ -7,7 +7,6 @@ import uk.gov.hmcts.reform.wataskhistoryloader.LoaderStep;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.PrimaryStateRepository.SlotState;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Command;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Mode;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
 import uk.gov.hmcts.reform.wataskhistoryloader.schema.SettingRepository;
 
@@ -43,9 +42,6 @@ public class ApplyStep implements LoaderStep {
     @Override
     public void run() {
         LoaderProperties.Apply settings = properties.getApply();
-        if (properties.getMode() != Mode.RESTORE) {
-            throw new IllegalStateException("APPLY only runs in RESTORE mode. A back-test never changes replica data.");
-        }
         Target target = settings.getTarget();
         if (target == Target.REPLICA && !settings.isEnabled()) {
             throw new IllegalStateException(

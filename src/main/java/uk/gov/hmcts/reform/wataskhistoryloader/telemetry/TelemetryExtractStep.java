@@ -64,13 +64,8 @@ public class TelemetryExtractStep implements LoaderStep {
             throw new IllegalStateException(
                 "history-loader.gap-start must be set to the last change the replica received before the gap");
         }
-        LocalDateTime to = properties.getAsOf() != null
-            ? properties.getAsOf()
-            : settingRepository.findAsOf().orElse(null);
-        if (to == null) {
-            throw new IllegalStateException(
-                "No as-of time: run SNAPSHOT first, or set history-loader.as-of");
-        }
+        LocalDateTime to = settingRepository.findAsOf().orElseThrow(
+            () -> new IllegalStateException("No as-of time: run SNAPSHOT first"));
         if (!to.isAfter(from)) {
             throw new IllegalStateException(
                 "As-of time " + to + " is not after gap-start " + from

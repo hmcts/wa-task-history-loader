@@ -52,7 +52,8 @@ The action name of each row is worked out with the same rules Task Management us
 
 ## Steps
 
-One step runs per start: `--history-loader.command=<STEP>`.
+One step runs per start: `--history-loader.command=<STEP>`. The command alone decides what runs:
+`SNAPSHOT` to `ROLLBACK` are the steps of a restore, and `BACKTEST` is a whole back-test.
 
 | Step | What it does | Changes |
 |---|---|---|
@@ -60,7 +61,7 @@ One step runs per start: `--history-loader.command=<STEP>`.
 | `EXTRACT` | Loads task requests and log lines from App Insights, in time slices; resumes where it stopped | Work database only |
 | `PLAN` | Works out the missing history rows, task by task, reading the replica's history | Work database only |
 | `REPORT` | Prints the plan: rows by action and confidence, tasks by outcome, evidence left out | Nothing |
-| `BACKTEST` | Compares a plan made over an intact period with the real history | Work database only |
+| `BACKTEST` | A whole back-test in one run: rebuilds the tasks of an intact period from the replica's own history, extracts, plans with the real rows hidden, and compares the plan with them | Work database only (its own schema) |
 | `APPLY` | Inserts the rows, copies missing or stale task rows, rebuilds report records | The local replica; with `apply.target=REPLICA`, **replica data** |
 | `ROLLBACK` | Removes what `APPLY` added and restores the report records | The local replica; with `apply.target=REPLICA`, **replica data** |
 
@@ -71,8 +72,9 @@ docker compose up -d
 ```
 
 starts it: PostgreSQL 16 on `localhost:5440`, database `task_history_loader`, reachable from this machine
-only. Each run uses one schema of it (`history-loader.work-schema`), so a back-test and a restore sit side
-by side. Everything in it can be read with plain SQL before anything is applied:
+only. A restore uses one schema of it (`history-loader.work-schema`, default `task_history_restore`) and
+`BACKTEST` another (`history-loader.backtest-work-schema`, default `task_history_backtest`), so a back-test
+and a restore sit side by side and never touch each other's work. Everything in it can be read with plain SQL before anything is applied:
 
 ```bash
 docker compose exec work-db psql -U loader task_history_loader
@@ -120,7 +122,7 @@ Run them in order. Each is a reason to stop.
 
 1. **Read-only checks.** `SNAPSHOT`, `EXTRACT`, `PLAN`, `REPORT`. Read the report: App Insights coverage,
    rows by confidence, issue counts.
-2. **Back-test on an intact period.** Same code, `mode=BACKTEST`, its own work schema. It hides real
+2. **Back-test on an intact period.** `BACKTEST`: same code, its own work schema. It hides real
    history, rebuilds it, and reports per action how many real rows were rebuilt, how far the times are
    off, and how often user, state and assignee match. This is the measured accuracy.
 3. **Trial on the local replica.** `APPLY` and `ROLLBACK` as they come, without naming the replica: the
@@ -170,12 +172,12 @@ because a rebuilt row that already exists on the replica is recognised and left 
 ### Back-test (gate 2)
 
 ```bash
-export LOADER_MODE=BACKTEST LOADER_WORK_SCHEMA=task_history_backtest
 export LOADER_GAP_START=2026-10-26T00:00:00 LOADER_GAP_END=2026-11-01T00:00:00 LOADER_AS_OF=2026-11-03T00:00:00
-for step in SNAPSHOT EXTRACT PLAN BACKTEST; do
-  java -jar build/libs/wa-task-history-loader.jar --history-loader.command=$step || break
-done
+java -jar build/libs/wa-task-history-loader.jar --history-loader.command=BACKTEST
 ```
+
+`as-of` is the moment to pretend the primary was read; only `BACKTEST` uses it. Running it again redoes
+the snapshot and plan, and the extract resumes where it stopped.
 
 Pick a period that ends before replication first stalled. The result stays in
 `task_history_backtest.backtest_result` in the work database. A back-test only reads the replica.
@@ -183,7 +185,6 @@ Pick a period that ends before replication first stalled. The result stays in
 ### Restore (gates 1 and 4)
 
 ```bash
-export LOADER_MODE=RESTORE LOADER_WORK_SCHEMA=task_history_restore
 export LOADER_GAP_START=<last_before> LOADER_GAP_END=<first_after>
 java -jar build/libs/wa-task-history-loader.jar --history-loader.command=SNAPSHOT
 # wait ten minutes: App Insights needs that long to show the newest records, and EXTRACT refuses earlier

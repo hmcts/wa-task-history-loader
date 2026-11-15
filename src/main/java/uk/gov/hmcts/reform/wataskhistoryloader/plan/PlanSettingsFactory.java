@@ -31,11 +31,8 @@ public class PlanSettingsFactory {
             throw new IllegalStateException("history-loader.gap-end must be after history-loader.gap-start.");
         }
 
-        LocalDateTime asOf = properties.getAsOf() != null
-            ? properties.getAsOf()
-            : settingRepository.findAsOf().orElseThrow(() -> new IllegalStateException(
-                "The moment the primary was read is not known. Run the SNAPSHOT command first"
-                    + " (or set history-loader.as-of for a back-test)."));
+        LocalDateTime asOf = settingRepository.findAsOf().orElseThrow(() -> new IllegalStateException(
+            "The moment the primary was read is not known. Run the SNAPSHOT command first."));
 
         if (asOf.isBefore(gapEnd)) {
             throw new IllegalStateException("The primary was read at " + asOf + ", before the gap ended at "

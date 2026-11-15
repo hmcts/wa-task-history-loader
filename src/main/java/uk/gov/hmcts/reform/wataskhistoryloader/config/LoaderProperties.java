@@ -8,7 +8,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 
 /**
- * Settings for one restore (or back-test) of replica task history. All times are UTC.
+ * Settings for one restore, or back-test, of replica task history. All times are UTC.
  */
 @Component
 @ConfigurationProperties(prefix = "history-loader")
@@ -20,12 +20,15 @@ public class LoaderProperties {
      */
     private Command command = Command.NONE;
 
-    private Mode mode = Mode.RESTORE;
-
     /**
-     * Schema of the work database that holds every working table of this tool.
+     * Schema of the work database that holds every working table of a restore.
      */
     private String workSchema = "task_history_restore";
+
+    /**
+     * Schema of the work database that BACKTEST works in, kept apart so a back-test never touches a restore.
+     */
+    private String backtestWorkSchema = "task_history_backtest";
 
     /**
      * Time of the last change the replica received before replication stopped.
@@ -38,7 +41,7 @@ public class LoaderProperties {
     private LocalDateTime gapEnd;
 
     /**
-     * The moment the primary was read. Required for a back-test; in a restore the snapshot step records it.
+     * Only for BACKTEST: the moment to pretend the primary was read. A restore records the real moment itself.
      */
     private LocalDateTime asOf;
 
@@ -52,19 +55,20 @@ public class LoaderProperties {
     private final Planning planning = new Planning();
     private final Apply apply = new Apply();
 
-    public enum Command {
-        NONE, SNAPSHOT, EXTRACT, PLAN, REPORT, BACKTEST, APPLY, ROLLBACK
+    /**
+     * The work schema this run uses.
+     */
+    public String workSchemaInUse() {
+        return command == Command.BACKTEST ? backtestWorkSchema : workSchema;
     }
 
-    public enum Mode {
-        /**
-         * Rebuild the real gap from the primary and App Insights.
-         */
-        RESTORE,
-        /**
-         * Hide an intact period of real history, rebuild it, and compare. Never changes replica data.
-         */
-        BACKTEST
+    /**
+     * SNAPSHOT, EXTRACT, PLAN, REPORT, APPLY and ROLLBACK are the steps of a restore of the real gap. BACKTEST
+     * is a whole back-test in one run: it hides an intact period of real history, rebuilds it and compares,
+     * and never changes replica data.
+     */
+    public enum Command {
+        NONE, SNAPSHOT, EXTRACT, PLAN, REPORT, APPLY, ROLLBACK, BACKTEST
     }
 
     public enum RebuildMode {

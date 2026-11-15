@@ -7,8 +7,12 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
+import uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanMode;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanSettingsFactory;
+import uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanStep;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanSettings;
+import uk.gov.hmcts.reform.wataskhistoryloader.snapshot.PrimaryTaskSnapshotStep;
+import uk.gov.hmcts.reform.wataskhistoryloader.telemetry.TelemetryExtractStep;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -31,17 +35,21 @@ class BacktestStepTest {
         true);
 
     @Mock
+    private PrimaryTaskSnapshotStep snapshotStep;
+    @Mock
+    private TelemetryExtractStep extractStep;
+    @Mock
+    private PlanStep planStep;
+    @Mock
     private PlanSettingsFactory settingsFactory;
     @Mock
     private ReportRepository reportRepository;
 
-    private LoaderProperties properties;
     private BacktestStep step;
 
     @BeforeEach
     void setUp() {
-        properties = new LoaderProperties();
-        step = new BacktestStep(properties, settingsFactory, reportRepository);
+        step = new BacktestStep(snapshotStep, extractStep, planStep, settingsFactory, reportRepository);
     }
 
     @Test
@@ -50,45 +58,35 @@ class BacktestStepTest {
     }
 
     @Test
-    void refusesToRunOutsideBacktestMode() {
-        properties.setMode(LoaderProperties.Mode.RESTORE);
-
-        assertThatThrownBy(() -> step.run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("history-loader.mode=BACKTEST");
-
-        verifyNoInteractions(settingsFactory, reportRepository);
-    }
-
-    @Test
-    void comparesWithRealHistoryUsingTheSettingsFromTheFactoryThenReadsTheResult() {
-        properties.setMode(LoaderProperties.Mode.BACKTEST);
+    void rebuildsFromReplicaHistoryThenExtractsPlansAndCompares() {
         when(settingsFactory.create()).thenReturn(SETTINGS);
 
         step.run();
 
-        InOrder order = inOrder(reportRepository);
+        InOrder order = inOrder(snapshotStep, extractStep, planStep, reportRepository);
+        order.verify(snapshotStep).rebuildFromReplicaHistory();
+        order.verify(extractStep).run();
+        order.verify(planStep).plan(PlanMode.BACKTEST);
         order.verify(reportRepository).compareWithRealHistory(SETTINGS);
         order.verify(reportRepository).backtestResult();
         order.verify(reportRepository).issues();
-        verifyNoMoreInteractions(reportRepository);
+        verifyNoMoreInteractions(snapshotStep, extractStep, planStep, reportRepository);
     }
 
     @Test
-    void doesNotCompareWhenTheSettingsAreIncomplete() {
-        properties.setMode(LoaderProperties.Mode.BACKTEST);
-        doThrow(new IllegalStateException("Set history-loader.gap-start")).when(settingsFactory).create();
+    void stopsBeforeAnythingElseWhenTheSnapshotFails() {
+        doThrow(new IllegalStateException("history-loader.as-of is required")).when(snapshotStep)
+            .rebuildFromReplicaHistory();
 
         assertThatThrownBy(() -> step.run())
             .isInstanceOf(IllegalStateException.class)
-            .hasMessage("Set history-loader.gap-start");
+            .hasMessage("history-loader.as-of is required");
 
-        verifyNoInteractions(reportRepository);
+        verifyNoInteractions(extractStep, planStep, settingsFactory, reportRepository);
     }
 
     @Test
     void theComparisonIsTheOnlyReportWriteAndFailuresPropagate() {
-        properties.setMode(LoaderProperties.Mode.BACKTEST);
         when(settingsFactory.create()).thenReturn(SETTINGS);
         doThrow(new IllegalStateException("boom")).when(reportRepository).compareWithRealHistory(SETTINGS);
 

@@ -35,7 +35,7 @@ class WorkSchemaTest {
 
         assertThatThrownBy(() -> new WorkSchema(properties, work))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("history-loader.work-schema must be a plain lower-case identifier, but was: " + name);
+            .hasMessage("The work schema must be a plain lower-case identifier, but was: " + name);
     }
 
     @ParameterizedTest
@@ -45,7 +45,24 @@ class WorkSchemaTest {
 
         assertThatThrownBy(() -> new WorkSchema(properties, work))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("history-loader.work-schema must not be " + name);
+            .hasMessage("The work schema must not be " + name);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"SNAPSHOT", "EXTRACT", "PLAN", "REPORT", "APPLY", "ROLLBACK"})
+    void theRestoreStepsWorkInTheWorkSchema(LoaderProperties.Command command) {
+        properties.setCommand(command);
+        properties.setBacktestWorkSchema("history_backtest");
+
+        assertThat(new WorkSchema(properties, work).name()).isEqualTo("history_work");
+    }
+
+    @Test
+    void aBacktestWorksInItsOwnSchemaSoItNeverTouchesARestore() {
+        properties.setCommand(LoaderProperties.Command.BACKTEST);
+        properties.setBacktestWorkSchema("history_backtest");
+
+        assertThat(new WorkSchema(properties, work).name()).isEqualTo("history_backtest");
     }
 
     @Test

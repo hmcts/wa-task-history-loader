@@ -5,7 +5,6 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.stereotype.Repository;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Mode;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.HistoryRow;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanIssue;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanSettings;
@@ -86,18 +85,18 @@ public class PlanRepository {
      * <p>In a back-test the replica's real history plays both the replica and the truth: rows inside the
      * gap are hidden, and a task whose history starts inside the gap is treated as one the replica never saw.
      */
-    public Map<String, TaskEvidence> loadEvidence(List<String> taskIds, PlanSettings settings, Mode mode) {
+    public Map<String, TaskEvidence> loadEvidence(List<String> taskIds, PlanSettings settings, PlanMode mode) {
         Map<String, TaskSnapshot> snapshots = snapshots(taskIds);
         Map<String, List<HistoryRow>> history = existingRows(taskIds, settings);
         Map<String, List<TelemetryEvent>> telemetry = telemetry(taskIds, settings);
-        Map<String, LocalDateTime> replicaRows = mode == Mode.RESTORE ? replicaTaskRows(taskIds) : Map.of();
+        Map<String, LocalDateTime> replicaRows = mode == PlanMode.RESTORE ? replicaTaskRows(taskIds) : Map.of();
 
         Map<String, TaskEvidence> evidence = new HashMap<>();
         for (String taskId : taskIds) {
             List<HistoryRow> rows = history.getOrDefault(taskId, List.of());
             List<TelemetryEvent> events = telemetry.getOrDefault(taskId, List.of());
             TaskSnapshot snapshot = snapshots.get(taskId);
-            evidence.put(taskId, mode == Mode.RESTORE
+            evidence.put(taskId, mode == PlanMode.RESTORE
                 ? new TaskEvidence(snapshot, replicaRows.containsKey(taskId), replicaRows.get(taskId), rows, events)
                 : backtestEvidence(snapshot, rows, events, settings));
         }

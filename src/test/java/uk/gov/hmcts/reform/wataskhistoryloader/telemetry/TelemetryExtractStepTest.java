@@ -27,6 +27,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -57,7 +58,8 @@ class TelemetryExtractStepTest {
     @BeforeEach
     void setUp() {
         properties.setGapStart(START);
-        properties.setAsOf(START.plusHours(2).plusMinutes(30));
+        // The as-of time SNAPSHOT recorded, where the window ends.
+        lenient().when(settingRepository.findAsOf()).thenReturn(Optional.of(START.plusHours(2).plusMinutes(30)));
         insightsProperties.setChunk(Duration.ofHours(1));
         step = new TelemetryExtractStep(properties, insightsProperties, settingRepository, client, rowMapper,
                                         repository, new TransactionTemplate(transactionManager), LONG_AFTER);
@@ -97,7 +99,7 @@ class TelemetryExtractStepTest {
 
     @Test
     void runs_the_requests_query_before_the_traces_query_of_a_slice() {
-        properties.setAsOf(START.plusHours(1));
+        windowEndsAt(START.plusHours(1));
         acceptEverything();
 
         step.run();
@@ -109,7 +111,7 @@ class TelemetryExtractStepTest {
 
     @Test
     void saves_the_events_and_marks_the_slice_in_one_transaction() {
-        properties.setAsOf(START.plusHours(1));
+        windowEndsAt(START.plusHours(1));
         TransactionStatus status = mock(TransactionStatus.class);
         when(transactionManager.getTransaction(any())).thenReturn(status);
         when(repository.isChunkLoaded(any(), any(), any())).thenReturn(false);
@@ -128,7 +130,7 @@ class TelemetryExtractStepTest {
 
     @Test
     void failing_save_leaves_the_slice_unmarked() {
-        properties.setAsOf(START.plusHours(1));
+        windowEndsAt(START.plusHours(1));
         when(transactionManager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
         when(client.query(anyString())).thenReturn(emptyResponse());
         List<TelemetryEvent> events = List.of(event("item-1"));
@@ -142,7 +144,7 @@ class TelemetryExtractStepTest {
 
     @Test
     void skips_a_slice_that_is_already_loaded() {
-        properties.setAsOf(START.plusHours(1));
+        windowEndsAt(START.plusHours(1));
         when(repository.isChunkLoaded(TelemetryStream.REQUESTS, START, START.plusHours(1))).thenReturn(true);
         acceptEverythingElse();
 
@@ -155,7 +157,7 @@ class TelemetryExtractStepTest {
 
     @Test
     void partial_result_splits_the_slice_into_two_halves() {
-        properties.setAsOf(START.plusHours(1));
+        windowEndsAt(START.plusHours(1));
         String wholeSlice = TelemetryQueries.requests(START, START.plusHours(1), "WA Task Management");
         acceptEverythingElse();
         when(client.query(wholeSlice)).thenThrow(new PartialResultException("cut"));
@@ -170,7 +172,7 @@ class TelemetryExtractStepTest {
 
     @Test
     void result_at_the_row_limit_splits_the_slice() {
-        properties.setAsOf(START.plusHours(1));
+        windowEndsAt(START.plusHours(1));
         insightsProperties.setMaxRowsPerQuery(2);
         String wholeSlice = TelemetryQueries.traces(START, START.plusHours(1), "WA Task Management");
         acceptEverythingElse();
@@ -185,7 +187,7 @@ class TelemetryExtractStepTest {
     @Test
     void refuses_to_split_a_slice_of_one_minute() {
         properties.setGapStart(START);
-        properties.setAsOf(START.plusMinutes(1));
+        windowEndsAt(START.plusMinutes(1));
         when(client.query(anyString())).thenThrow(new PartialResultException("cut"));
 
         assertThatThrownBy(() -> step.run())
@@ -196,7 +198,7 @@ class TelemetryExtractStepTest {
 
     @Test
     void keeps_splitting_until_the_minimum_is_reached() {
-        properties.setAsOf(START.plusMinutes(4));
+        windowEndsAt(START.plusMinutes(4));
         insightsProperties.setChunk(Duration.ofMinutes(4));
         when(client.query(anyString())).thenThrow(new PartialResultException("cut"));
 
@@ -215,8 +217,7 @@ class TelemetryExtractStepTest {
     }
 
     @Test
-    void asks_for_a_snapshot_when_there_is_no_as_of_anywhere() {
-        properties.setAsOf(null);
+    void asks_for_a_snapshot_when_no_as_of_is_recorded() {
         when(settingRepository.findAsOf()).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> step.run())
@@ -226,7 +227,7 @@ class TelemetryExtractStepTest {
 
     @Test
     void refuses_an_as_of_that_is_not_after_gap_start() {
-        properties.setAsOf(START);
+        windowEndsAt(START);
 
         assertThatThrownBy(() -> step.run())
             .isInstanceOf(IllegalStateException.class)
@@ -234,9 +235,9 @@ class TelemetryExtractStepTest {
     }
 
     @Test
-    void falls_back_to_the_stored_as_of() {
-        properties.setAsOf(null);
-        when(settingRepository.findAsOf()).thenReturn(Optional.of(START.plusHours(1)));
+    void ignores_the_configured_as_of_which_only_a_backtest_snapshot_uses() {
+        properties.setAsOf(START.plusHours(5));
+        windowEndsAt(START.plusHours(1));
         acceptEverything();
 
         step.run();
@@ -246,14 +247,8 @@ class TelemetryExtractStepTest {
             eq(TelemetryStream.REQUESTS), eq(START.plusHours(1)), any(), anyInt());
     }
 
-    @Test
-    void the_configured_as_of_wins_over_the_stored_one() {
-        properties.setAsOf(START.plusHours(1));
-        acceptEverything();
-
-        step.run();
-
-        verify(settingRepository, never()).findAsOf();
+    private void windowEndsAt(LocalDateTime asOf) {
+        when(settingRepository.findAsOf()).thenReturn(Optional.of(asOf));
     }
 
     private void acceptEverything() {

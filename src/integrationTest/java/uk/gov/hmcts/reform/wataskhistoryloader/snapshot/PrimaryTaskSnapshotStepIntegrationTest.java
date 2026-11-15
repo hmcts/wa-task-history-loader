@@ -209,7 +209,7 @@ class PrimaryTaskSnapshotStepIntegrationTest {
         insertHistory("t1", AS_OF, "AT_AS_OF", "Cancel", "u3");
         insertHistory("t1", AS_OF.plusHours(1), "AFTER", "Cancel", "u4");
 
-        step.run();
+        step.rebuildFromReplicaHistory();
 
         assertThat(work.queryForList("""
             select task_id, data ->> 'state' as state,
@@ -229,7 +229,7 @@ class PrimaryTaskSnapshotStepIntegrationTest {
         insertHistory("after-only", AS_OF.plusHours(1), "NEW", "Create", "u");
         insertHistory("in-period", GAP_START, "OPEN", "Create", "u");
 
-        step.run();
+        step.rebuildFromReplicaHistory();
 
         assertThat(snapshotTaskIds()).containsExactly("in-period");
     }
@@ -240,7 +240,7 @@ class PrimaryTaskSnapshotStepIntegrationTest {
         insertHistory("t1", GAP_START.plusHours(1), "FIRST", "Claim", "u");
         insertHistory("t1", GAP_START.plusHours(1), "SECOND", "Claim", "u");
 
-        step.run();
+        step.rebuildFromReplicaHistory();
 
         assertThat(work.queryForObject("select data ->> 'state' from snapshot_it.primary_task", String.class))
             .isEqualTo("SECOND");
@@ -251,7 +251,7 @@ class PrimaryTaskSnapshotStepIntegrationTest {
         useBacktest();
         insertHistory("t1", GAP_START, "OPEN", "Create", "u");
 
-        step.run();
+        step.rebuildFromReplicaHistory();
 
         assertThat(snapshotColumns())
             .contains("task_id", "state", "last_updated_timestamp", "last_updated_user", "last_updated_action")
@@ -263,11 +263,11 @@ class PrimaryTaskSnapshotStepIntegrationTest {
     void backtestReplacesThePreviousSnapshot() {
         useBacktest();
         insertHistory("t1", GAP_START, "OPEN", "Create", "u");
-        step.run();
+        step.rebuildFromReplicaHistory();
         replica.update("delete from cft_task_db.task_history where task_id = 't1'");
         insertHistory("t2", GAP_START, "OPEN", "Create", "u");
 
-        step.run();
+        step.rebuildFromReplicaHistory();
 
         assertThat(snapshotTaskIds()).containsExactly("t2");
     }
@@ -278,7 +278,7 @@ class PrimaryTaskSnapshotStepIntegrationTest {
         DataSource unusedPrimary = mock(DataSource.class);
         useBacktest();
 
-        stepUsing(unusedPrimary).run();
+        stepUsing(unusedPrimary).rebuildFromReplicaHistory();
 
         assertThat(snapshotTaskIds()).containsExactly("t1");
         verifyNoInteractions(unusedPrimary);
@@ -289,13 +289,12 @@ class PrimaryTaskSnapshotStepIntegrationTest {
         useBacktest();
         properties.setAsOf(null);
 
-        assertThatThrownBy(step::run)
+        assertThatThrownBy(step::rebuildFromReplicaHistory)
             .isInstanceOf(IllegalStateException.class)
             .hasMessageStartingWith("history-loader.as-of is required");
     }
 
     private void useBacktest() {
-        properties.setMode(LoaderProperties.Mode.BACKTEST);
         properties.setAsOf(AS_OF);
     }
 

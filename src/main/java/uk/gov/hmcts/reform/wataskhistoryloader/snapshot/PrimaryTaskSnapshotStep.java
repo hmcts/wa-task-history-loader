@@ -17,8 +17,8 @@ import java.util.Objects;
 import javax.sql.DataSource;
 
 /**
- * Copies the current row of every task that may have lost history into the work database. A restore reads
- * them from the primary; a back-test rebuilds them from the replica's own history as it stood at the as-of time.
+ * Copies the current row of every task that may have lost history into the work database. The SNAPSHOT
+ * command reads them from the primary; a back-test rebuilds them from the replica's own history instead.
  */
 @Component
 @Slf4j
@@ -57,22 +57,13 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
         return LoaderProperties.Command.SNAPSHOT;
     }
 
+    /**
+     * Reads the tasks from the primary, and records when it read them.
+     */
     @Override
     public void run() {
-        LocalDateTime gapStart = require(properties.getGapStart(), "gap-start");
-        LocalDateTime gapEnd = require(properties.getGapEnd(), "gap-end");
-        if (!gapEnd.isAfter(gapStart)) {
-            throw new IllegalStateException(
-                "history-loader.gap-end (" + gapEnd + ") must be after history-loader.gap-start (" + gapStart + ")");
-        }
-        if (properties.getMode() == LoaderProperties.Mode.BACKTEST) {
-            backtest(gapStart, gapEnd);
-        } else {
-            restore(gapStart, gapEnd);
-        }
-    }
-
-    private void restore(LocalDateTime gapStart, LocalDateTime gapEnd) {
+        LocalDateTime gapStart = gapStart();
+        LocalDateTime gapEnd = gapEnd(gapStart);
         LocalDateTime asOf = Objects.requireNonNull(primaryJdbc.queryForObject(PRIMARY_CLOCK, Map.of(), LocalDateTime.class));
 
         // One work transaction, so a failed copy leaves the previous snapshot and its as-of time in place.
@@ -91,7 +82,13 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
         log.info("Copied {} task rows from the primary, read at {}", copied, asOf);
     }
 
-    private void backtest(LocalDateTime gapStart, LocalDateTime gapEnd) {
+    /**
+     * For a back-test: rebuilds the tasks from the replica's own history as it stood at history-loader.as-of,
+     * and records that time as the moment the primary was read. Never touches the primary.
+     */
+    public void rebuildFromReplicaHistory() {
+        LocalDateTime gapStart = gapStart();
+        LocalDateTime gapEnd = gapEnd(gapStart);
         LocalDateTime asOf = require(properties.getAsOf(), "as-of");
         if (asOf.isBefore(gapEnd)) {
             throw new IllegalStateException(
@@ -106,9 +103,22 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
         log.info("Rebuilt {} task rows from replica history as they stood at {}", rebuilt, asOf);
     }
 
+    private LocalDateTime gapStart() {
+        return require(properties.getGapStart(), "gap-start");
+    }
+
+    private LocalDateTime gapEnd(LocalDateTime gapStart) {
+        LocalDateTime gapEnd = require(properties.getGapEnd(), "gap-end");
+        if (!gapEnd.isAfter(gapStart)) {
+            throw new IllegalStateException(
+                "history-loader.gap-end (" + gapEnd + ") must be after history-loader.gap-start (" + gapStart + ")");
+        }
+        return gapEnd;
+    }
+
     private static LocalDateTime require(LocalDateTime value, String name) {
         if (value == null) {
-            throw new IllegalStateException("history-loader." + name + " is required for the SNAPSHOT step; "
+            throw new IllegalStateException("history-loader." + name + " is required; "
                 + "set it, for example with --history-loader." + name + "=2026-11-03T14:08:00");
         }
         return value;

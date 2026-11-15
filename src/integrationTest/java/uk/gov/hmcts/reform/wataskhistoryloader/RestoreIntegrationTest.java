@@ -72,7 +72,6 @@ class RestoreIntegrationTest {
     void setUp() {
         ReplicaDatabase.reset(SCHEMA);
         workSchema.create();
-        properties.setMode(LoaderProperties.Mode.RESTORE);
         properties.setGapStart(GAP_START);
         properties.setGapEnd(GAP_END);
         properties.getApply().setEnabled(true);

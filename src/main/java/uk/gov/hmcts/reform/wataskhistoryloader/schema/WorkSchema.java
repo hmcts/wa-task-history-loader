@@ -29,7 +29,7 @@ public class WorkSchema {
     private final DataSource work;
 
     public WorkSchema(LoaderProperties properties, @Qualifier(DataSourceConfiguration.WORK) DataSource work) {
-        this.name = requireSafeName(properties.getWorkSchema());
+        this.name = requireSafeName(properties.workSchemaInUse());
         this.work = work;
     }
 
@@ -55,10 +55,10 @@ public class WorkSchema {
     private static String requireSafeName(String candidate) {
         if (candidate == null || !SAFE_NAME.matcher(candidate).matches()) {
             throw new IllegalArgumentException(
-                "history-loader.work-schema must be a plain lower-case identifier, but was: " + candidate);
+                "The work schema must be a plain lower-case identifier, but was: " + candidate);
         }
         if (TASK_SCHEMA.equals(candidate) || "public".equals(candidate)) {
-            throw new IllegalArgumentException("history-loader.work-schema must not be " + candidate);
+            throw new IllegalArgumentException("The work schema must not be " + candidate);
         }
         return candidate;
     }

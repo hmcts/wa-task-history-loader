@@ -58,7 +58,6 @@ class ApplyStepTest {
     @BeforeEach
     void setUp() {
         properties = new LoaderProperties();
-        properties.setMode(LoaderProperties.Mode.RESTORE);
         properties.getApply().setTarget(Target.REPLICA);
         properties.getApply().setEnabled(true);
         properties.getApply().setReplicationSlot(SLOT);
@@ -69,17 +68,6 @@ class ApplyStepTest {
     @Test
     void runsTheApplyCommand() {
         assertThat(step.command()).isEqualTo(LoaderProperties.Command.APPLY);
-    }
-
-    @Test
-    void refusesToRunOutsideRestoreMode() {
-        properties.setMode(LoaderProperties.Mode.BACKTEST);
-
-        assertThatThrownBy(() -> step.run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("APPLY only runs in RESTORE mode");
-
-        verifyNoInteractions(applyRepository, taskRestorer, primaryState, settingRepository);
     }
 
     @Test

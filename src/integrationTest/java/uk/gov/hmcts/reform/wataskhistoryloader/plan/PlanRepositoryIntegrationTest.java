@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Mode;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.HistoryRow;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanIssue;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanSettings;
@@ -81,7 +80,7 @@ class PlanRepositoryIntegrationTest {
                     Timestamp.valueOf(requested));
         replicaTaskRow("t1", LocalDateTime.parse("2026-11-05T08:30:00"));
 
-        TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, Mode.RESTORE).get("t1");
+        TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, PlanMode.RESTORE).get("t1");
 
         assertThat(evidence.snapshot()).isEqualTo(new TaskSnapshot(
             "t1", CREATED, "TERMINATED", "alice", true, "completed", "EXUI_USER_COMPLETION", changed, "system",
@@ -101,7 +100,7 @@ class PlanRepositoryIntegrationTest {
         historyRow(6, "t1", GAP_END.plusHours(1), "Complete", "bob", "COMPLETED", "bob");
         historyRow(5, "t1", GAP_END.plusHours(1), "AddWarning", "system", "ASSIGNED", "bob");
 
-        TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, Mode.RESTORE).get("t1");
+        TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, PlanMode.RESTORE).get("t1");
 
         assertThat(evidence.existingRows())
             .extracting(HistoryRow::updateId, HistoryRow::action)
@@ -124,7 +123,7 @@ class PlanRepositoryIntegrationTest {
                     ?, ?)""", Timestamp.valueOf(updated), Timestamp.valueOf(updated.minusMinutes(1)),
                        Timestamp.valueOf(updated.minusMinutes(2)));
 
-        TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, Mode.RESTORE).get("t1");
+        TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, PlanMode.RESTORE).get("t1");
 
         assertThat(evidence.existingRows()).containsExactly(new HistoryRow(
             7, updated, "Terminate", "system", "TERMINATED", "alice", "completed", "EXUI_USER_COMPLETION",
@@ -140,7 +139,7 @@ class PlanRepositoryIntegrationTest {
         telemetry("after-as-of", "t1", TelemetryKind.COMPLETE, AS_OF.plusHours(1), "alice", null);
         telemetry("other-task", "t2", TelemetryKind.CLAIM, AS_OF.minusHours(2), "alice", null);
 
-        TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, Mode.RESTORE).get("t1");
+        TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, PlanMode.RESTORE).get("t1");
 
         assertThat(evidence.events()).containsExactly(
             new TelemetryEvent(TelemetryKind.ASSIGN, "log-1", "t1", AS_OF.minusHours(1), "bob", "carol",
@@ -153,7 +152,7 @@ class PlanRepositoryIntegrationTest {
     void taskMissingFromTheReplicaIsNotOnTheReplicaAndHasNoRows() {
         snapshotRow("lost");
 
-        TaskEvidence evidence = repository.loadEvidence(List.of("lost"), SETTINGS, Mode.RESTORE).get("lost");
+        TaskEvidence evidence = repository.loadEvidence(List.of("lost"), SETTINGS, PlanMode.RESTORE).get("lost");
 
         assertThat(evidence.onReplica()).isFalse();
         assertThat(evidence.replicaRowUpdated()).isNull();
@@ -173,7 +172,7 @@ class PlanRepositoryIntegrationTest {
         historyRow(7, "t1", AS_OF, "Terminate", "system", "TERMINATED", "bob");
         historyRow(8, "t1", AS_OF.plusHours(1), "Cancel", "system", "CANCELLED", null);
 
-        TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, Mode.BACKTEST).get("t1");
+        TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, PlanMode.BACKTEST).get("t1");
 
         assertThat(evidence.onReplica()).isTrue();
         assertThat(evidence.existingRows()).extracting(HistoryRow::updateId).containsExactly(2L, 5L, 6L);
@@ -186,7 +185,7 @@ class PlanRepositoryIntegrationTest {
         historyRow(1, "t1", GAP_START.minusHours(3), "Configure", "system", "UNASSIGNED", null);
         historyRow(2, "t1", GAP_START.plusHours(1), "Claim", "alice", "ASSIGNED", "alice");
 
-        TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, Mode.BACKTEST).get("t1");
+        TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, PlanMode.BACKTEST).get("t1");
 
         assertThat(evidence.existingRows()).extracting(HistoryRow::updateId).containsExactly(1L);
         assertThat(evidence.replicaRowUpdated()).isEqualTo(GAP_START.minusHours(3));
@@ -199,7 +198,7 @@ class PlanRepositoryIntegrationTest {
         historyRow(2, "created-in-gap", GAP_END.plusHours(1), "Claim", "alice", "ASSIGNED", "alice");
         telemetry("init-1", "created-in-gap", TelemetryKind.INITIATION, GAP_START.plusMinutes(10), null, null);
 
-        TaskEvidence evidence = repository.loadEvidence(List.of("created-in-gap"), SETTINGS, Mode.BACKTEST)
+        TaskEvidence evidence = repository.loadEvidence(List.of("created-in-gap"), SETTINGS, PlanMode.BACKTEST)
             .get("created-in-gap");
 
         assertThat(evidence.onReplica()).isFalse();
@@ -214,8 +213,8 @@ class PlanRepositoryIntegrationTest {
         historyRow(1, "t1", GAP_START.minusHours(1), "Configure", "system", "UNASSIGNED", null);
         // No tasks row on the replica for t1: only the history says the task was there.
 
-        assertThat(repository.loadEvidence(List.of("t1"), SETTINGS, Mode.BACKTEST).get("t1").onReplica()).isTrue();
-        assertThat(repository.loadEvidence(List.of("t1"), SETTINGS, Mode.RESTORE).get("t1").onReplica()).isFalse();
+        assertThat(repository.loadEvidence(List.of("t1"), SETTINGS, PlanMode.BACKTEST).get("t1").onReplica()).isTrue();
+        assertThat(repository.loadEvidence(List.of("t1"), SETTINGS, PlanMode.RESTORE).get("t1").onReplica()).isFalse();
     }
 
     @Test
