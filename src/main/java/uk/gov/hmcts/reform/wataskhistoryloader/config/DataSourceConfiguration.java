@@ -9,19 +9,23 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
 
 import javax.sql.DataSource;
 
 /**
- * Three databases. The primary is only ever read. The replica is read, and changed by APPLY and ROLLBACK
- * alone, in its own cft_task_db tables: this tool creates nothing there. Everything it works out on the way
- * is kept in the work database, a throwaway PostgreSQL on the operator's machine (see docker-compose.yml).
+ * Four databases. The primary is only ever read. The replica is read, and changed by APPLY and ROLLBACK
+ * alone, in its own cft_task_db tables: this tool creates nothing there. In a trial the local replica
+ * (see docker-compose.replica.yml) takes those changes in its place, and the replica is only read. Everything
+ * the tool works out on the way is kept in the work database, a throwaway PostgreSQL on the operator's
+ * machine (see docker-compose.yml).
  */
 @Configuration
 public class DataSourceConfiguration {
 
     public static final String PRIMARY = "primary";
     public static final String REPLICA = "replica";
+    public static final String LOCAL_REPLICA = "localReplica";
     public static final String WORK = "work";
 
     @Bean(PRIMARY)
@@ -36,11 +40,19 @@ public class DataSourceConfiguration {
     @ConfigurationProperties("history-loader.replica")
     public HikariDataSource replicaDataSource(LoaderProperties properties) {
         HikariDataSource dataSource = pool(REPLICA);
-        if (!properties.getApply().isEnabled()) {
+        LoaderProperties.Apply apply = properties.getApply();
+        if (apply.getTarget() != Target.REPLICA || !apply.isEnabled()) {
             refuseWrites(dataSource);
         }
-        // Never queue behind replication for long: a task that cannot be locked fails and is retried later.
-        dataSource.setConnectionInitSql("set lock_timeout = " + properties.getApply().getLockTimeout().toMillis());
+        waitBrieflyForLocks(dataSource, properties);
+        return dataSource;
+    }
+
+    @Bean(LOCAL_REPLICA)
+    @ConfigurationProperties("history-loader.local-replica")
+    public HikariDataSource localReplicaDataSource(LoaderProperties properties) {
+        HikariDataSource dataSource = pool(LOCAL_REPLICA);
+        waitBrieflyForLocks(dataSource, properties);
         return dataSource;
     }
 
@@ -64,6 +76,11 @@ public class DataSourceConfiguration {
     }
 
     @Bean
+    public NamedParameterJdbcTemplate localReplicaJdbc(@Qualifier(LOCAL_REPLICA) DataSource dataSource) {
+        return new NamedParameterJdbcTemplate(dataSource);
+    }
+
+    @Bean
     public NamedParameterJdbcTemplate workJdbc(@Qualifier(WORK) DataSource dataSource) {
         return new NamedParameterJdbcTemplate(dataSource);
     }
@@ -74,8 +91,32 @@ public class DataSourceConfiguration {
     }
 
     @Bean
+    public TransactionTemplate localReplicaTransaction(@Qualifier(LOCAL_REPLICA) DataSource dataSource) {
+        return new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+    }
+
+    @Bean
     public TransactionTemplate workTransaction(@Qualifier(WORK) DataSource dataSource) {
         return new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+    }
+
+    /**
+     * The database APPLY and ROLLBACK change: the replica, or in a trial the local replica in its place.
+     */
+    @Bean
+    public NamedParameterJdbcTemplate targetJdbc(
+        LoaderProperties properties,
+        @Qualifier("replicaJdbc") NamedParameterJdbcTemplate replicaJdbc,
+        @Qualifier("localReplicaJdbc") NamedParameterJdbcTemplate localReplicaJdbc) {
+        return properties.getApply().getTarget() == Target.REPLICA ? replicaJdbc : localReplicaJdbc;
+    }
+
+    @Bean
+    public TransactionTemplate targetTransaction(
+        LoaderProperties properties,
+        @Qualifier("replicaTransaction") TransactionTemplate replicaTransaction,
+        @Qualifier("localReplicaTransaction") TransactionTemplate localReplicaTransaction) {
+        return properties.getApply().getTarget() == Target.REPLICA ? replicaTransaction : localReplicaTransaction;
     }
 
     private static HikariDataSource pool(String name) {
@@ -93,5 +134,12 @@ public class DataSourceConfiguration {
     private static void refuseWrites(HikariDataSource dataSource) {
         dataSource.setReadOnly(true);
         dataSource.addDataSourceProperty("readOnlyMode", "always");
+    }
+
+    /**
+     * Never queue behind replication for long: a task that cannot be locked fails and is retried later.
+     */
+    private static void waitBrieflyForLocks(HikariDataSource dataSource, LoaderProperties properties) {
+        dataSource.setConnectionInitSql("set lock_timeout = " + properties.getApply().getLockTimeout().toMillis());
     }
 }

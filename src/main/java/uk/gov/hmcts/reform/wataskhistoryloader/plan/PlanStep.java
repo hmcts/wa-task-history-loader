@@ -54,10 +54,14 @@ public class PlanStep implements LoaderStep {
         HistoryPlanner planner = new HistoryPlanner(settings, calibration);
 
         planRepository.clearPlan();
+
         Map<TaskPlan.Status, Integer> tasksByStatus = new EnumMap<>(TaskPlan.Status.class);
+
         int rows = 0;
         String lastTaskId = "";
+
         List<String> taskIds = planRepository.nextTaskIds(lastTaskId, properties.getPlanning().getBatchSize());
+
         while (!taskIds.isEmpty()) {
             Map<String, TaskEvidence> evidence = planRepository.loadEvidence(taskIds, settings, properties.getMode());
             List<TaskPlan> plans = taskIds.stream().map(evidence::get).map(planner::plan).toList();
@@ -75,13 +79,16 @@ public class PlanStep implements LoaderStep {
 
     private Calibration calibrate(PlanSettings settings) {
         LoaderProperties.Calibration defaults = properties.getCalibration();
+
         Calibration calibration = calibrationRepository.calibrate(
             settings.gapStart().minus(defaults.getLookback()), settings.gapStart(),
             defaults.getDefaultCreationLag(), defaults.getDefaultCompletionLag());
+
         log.info("Calibrated on the {} before the gap: system users {}, first row {} after created,"
                      + " termination {} after completion",
                  defaults.getLookback(), calibration.systemUsers(), calibration.creationLag(),
                  calibration.completionLag());
+
         return calibration;
     }
 }

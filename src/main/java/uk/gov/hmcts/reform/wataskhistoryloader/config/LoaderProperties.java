@@ -78,6 +78,18 @@ public class LoaderProperties {
         MERGE
     }
 
+    public enum Target {
+        /**
+         * The local replica in Docker (docker-compose.replica.yml): an end-to-end trial. Each task's rows are
+         * copied there from the replica first, and the replica itself is only read.
+         */
+        LOCAL,
+        /**
+         * The replica itself.
+         */
+        REPLICA
+    }
+
     @Data
     public static class Calibration {
         /**
@@ -115,7 +127,12 @@ public class LoaderProperties {
     @Data
     public static class Apply {
         /**
-         * Must be set to true, on the command line, for APPLY or ROLLBACK to change replica data.
+         * The database APPLY and ROLLBACK change. The replica has to be named: left alone, they run a trial.
+         */
+        private Target target = Target.LOCAL;
+        /**
+         * Must be set to true, on the command line, for APPLY or ROLLBACK to change replica data. A trial on
+         * the local replica does not need it.
          */
         private boolean enabled;
         private RebuildMode rebuildMode = RebuildMode.REPLACE;

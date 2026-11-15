@@ -8,6 +8,7 @@ import uk.gov.hmcts.reform.wataskhistoryloader.apply.PrimaryStateRepository.Slot
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Command;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Mode;
+import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
 import uk.gov.hmcts.reform.wataskhistoryloader.schema.SettingRepository;
 
 import java.util.EnumMap;
@@ -18,6 +19,9 @@ import java.util.Map;
  * Pushes the plan to the replica: inserts the planned history rows, copies missing or stale task rows from
  * the snapshot, and rebuilds the report records of every task it touches. The plan and the snapshot are read
  * from the work database; the replica receives finished rows and nothing else.
+ *
+ * <p>Unless the replica is named as the target, this is a trial: the same changes are made to the local
+ * replica, which is first given the replica's own rows of each task, and the replica is only read.
  */
 @Component
 @Slf4j
@@ -27,6 +31,7 @@ public class ApplyStep implements LoaderStep {
     private final LoaderProperties properties;
     private final ApplyRepository applyRepository;
     private final TaskRestorer taskRestorer;
+    private final LocalReplicaCopier localReplicaCopier;
     private final PrimaryStateRepository primaryState;
     private final SettingRepository settingRepository;
 
@@ -41,20 +46,28 @@ public class ApplyStep implements LoaderStep {
         if (properties.getMode() != Mode.RESTORE) {
             throw new IllegalStateException("APPLY only runs in RESTORE mode. A back-test never changes replica data.");
         }
-        if (!settings.isEnabled()) {
+        Target target = settings.getTarget();
+        if (target == Target.REPLICA && !settings.isEnabled()) {
             throw new IllegalStateException(
                 "APPLY changes replica data and is switched off. Review the REPORT and the back-test, then"
                     + " run it again with history-loader.apply.enabled=true.");
         }
-        if (applyRepository.hasPlannedTaskRowCopies() && !settings.isSkipReplicationCheck()) {
+        applyRepository.claimFor(target);
+        // Nothing replicates into the local replica, so a trial has no replication to wait for.
+        if (target == Target.REPLICA && applyRepository.hasPlannedTaskRowCopies()
+            && !settings.isSkipReplicationCheck()) {
             requireReplicationToHavePassedTheSnapshot(settings.getReplicationSlot());
         }
         taskRestorer.checkReplica();
+        log.info("Applying the plan to {}", describe(target));
 
         Map<ApplyOutcome, Integer> outcomes = new EnumMap<>(ApplyOutcome.class);
         int handled = 0;
         List<PlannedTask> tasks = applyRepository.nextPlanned("", pageSize(settings, handled));
         while (!tasks.isEmpty()) {
+            if (target == Target.LOCAL) {
+                localReplicaCopier.copy(tasks.stream().map(PlannedTask::taskId).toList());
+            }
             for (PlannedTask task : tasks) {
                 outcomes.merge(taskRestorer.apply(task, settings.getRebuildMode()), 1, Integer::sum);
             }
@@ -63,7 +76,7 @@ public class ApplyStep implements LoaderStep {
             tasks = next == 0 ? List.of() : applyRepository.nextPlanned(tasks.getLast().taskId(), next);
         }
 
-        log.info("Applied {} tasks. Outcomes: {}", handled, outcomes);
+        log.info("Applied {} tasks to {}. Outcomes: {}", handled, describe(target), outcomes);
         if (outcomes.containsKey(ApplyOutcome.FAILED)) {
             log.warn("{} tasks failed and were left untouched. The reasons are in the apply_failure table.",
                      outcomes.get(ApplyOutcome.FAILED));
@@ -102,6 +115,12 @@ public class ApplyStep implements LoaderStep {
                 "Replication slot " + slotName + " has not yet confirmed the point where the primary was read ("
                     + snapshotPosition + "). Wait for the replica to catch up and run APPLY again.");
         }
+    }
+
+    static String describe(Target target) {
+        return target == Target.REPLICA
+            ? "the replica"
+            : "the local replica (a trial; set history-loader.apply.target=REPLICA for the real one)";
     }
 
     private static int pageSize(LoaderProperties.Apply settings, int handled) {

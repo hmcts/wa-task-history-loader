@@ -47,6 +47,13 @@ history-loader:
     username: ${REPLICA_DB_USERNAME:}
     password: ${REPLICA_DB_PASSWORD:}
     maximum-pool-size: 2
+  # The local replica a trial writes to instead of the replica. The values are those of
+  # docker-compose.replica.yml: start it with "docker compose -f docker-compose.replica.yml up -d --wait".
+  local-replica:
+    jdbc-url: jdbc:postgresql://localhost:5441/cft_task_db_replica
+    username: loader
+    password: loader
+    maximum-pool-size: 2
   # The throwaway database on this machine that holds everything the tool works out. The defaults are those
   # of docker-compose.yml: start it with "docker compose up -d".
   work:
@@ -55,7 +62,10 @@ history-loader:
     password: ${WORK_DB_PASSWORD:loader}
     maximum-pool-size: 4
   apply:
-    # APPLY and ROLLBACK change replica data only when this is true.
+    # Where APPLY and ROLLBACK write. LOCAL is a trial: the plan, made from the replica, is applied to the
+    # local replica, and the replica is only read. REPLICA is the real thing.
+    target: ${LOADER_APPLY_TARGET:LOCAL}
+    # APPLY and ROLLBACK change replica data only when this is true as well.
     enabled: ${LOADER_APPLY_ENABLED:false}
     rebuild-mode: ${LOADER_REBUILD_MODE:REPLACE}
     max-tasks: ${LOADER_APPLY_MAX_TASKS:0}

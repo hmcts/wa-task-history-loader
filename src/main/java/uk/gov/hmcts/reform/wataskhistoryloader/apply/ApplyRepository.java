@@ -8,6 +8,8 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.PlannedTask.HistoryRows;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.RebuildMode;
+import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
+import uk.gov.hmcts.reform.wataskhistoryloader.schema.SettingRepository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -78,13 +80,43 @@ class ApplyRepository {
         order by a.task_id
         limit :limit""";
 
+    private static final String HOLDS_APPLIED_WORK = """
+        select exists (select 1 from applied_task)
+            or exists (select 1 from task_plan where status = 'APPLIED')""";
+
     private final NamedParameterJdbcTemplate workJdbc;
     private final TransactionTemplate workTransaction;
+    private final SettingRepository settings;
 
     ApplyRepository(@Qualifier("workJdbc") NamedParameterJdbcTemplate workJdbc,
-                    @Qualifier("workTransaction") TransactionTemplate workTransaction) {
+                    @Qualifier("workTransaction") TransactionTemplate workTransaction,
+                    SettingRepository settings) {
         this.workJdbc = workJdbc;
         this.workTransaction = workTransaction;
+        this.settings = settings;
+    }
+
+    /**
+     * Makes this work area the given target's, which APPLY and ROLLBACK do before they change anything.
+     *
+     * <p>The audit holds update ids of the database APPLY wrote to. On another database they are other rows,
+     * and a rollback there would remove those. So a work area serves one target at a time, and the target
+     * changes only once nothing applied to the earlier one is left here. A work area that does not say
+     * where it was applied dates from when the replica was the only target.
+     */
+    void claimFor(Target target) {
+        Target earlier = settings.find(SettingRepository.APPLY_TARGET).map(Target::valueOf).orElse(Target.REPLICA);
+        if (earlier != target && holdsAppliedWork()) {
+            throw new IllegalStateException(
+                "This work schema holds the plan and the audit of an APPLY to " + earlier + ", which mean nothing"
+                    + " on " + target + ". Undo that one first (ROLLBACK with history-loader.apply.target="
+                    + earlier + ") and run PLAN again, or use another history-loader.work-schema.");
+        }
+        settings.put(SettingRepository.APPLY_TARGET, target.name());
+    }
+
+    private boolean holdsAppliedWork() {
+        return Boolean.TRUE.equals(workJdbc.queryForObject(HOLDS_APPLIED_WORK, Map.of(), Boolean.class));
     }
 
     boolean hasPlannedTaskRowCopies() {

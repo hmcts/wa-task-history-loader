@@ -13,7 +13,8 @@ import java.util.Objects;
 
 /**
  * Applies or rolls back one task at a time: one replica transaction per task, so a task that fails is undone
- * on its own, and its row is locked no longer than it takes to change it.
+ * on its own, and its row is locked no longer than it takes to change it. In a trial the local replica is
+ * the replica meant here.
  *
  * <p>The replica and the audit in the work database cannot commit together. They are ordered so that the
  * audit always covers at least what the replica holds: APPLY saves it before the replica commits, ROLLBACK
@@ -24,16 +25,16 @@ import java.util.Objects;
 @Slf4j
 class TaskRestorer {
 
-    private final TransactionTemplate replicaTransaction;
+    private final TransactionTemplate targetTransaction;
     private final ReplicaWriter replicaWriter;
     private final ApplyRepository applyRepository;
     private final PrimaryStateRepository primaryState;
 
-    TaskRestorer(@Qualifier("replicaTransaction") TransactionTemplate replicaTransaction,
+    TaskRestorer(@Qualifier("targetTransaction") TransactionTemplate targetTransaction,
                  ReplicaWriter replicaWriter,
                  ApplyRepository applyRepository,
                  PrimaryStateRepository primaryState) {
-        this.replicaTransaction = replicaTransaction;
+        this.targetTransaction = targetTransaction;
         this.replicaWriter = replicaWriter;
         this.applyRepository = applyRepository;
         this.primaryState = primaryState;
@@ -58,7 +59,7 @@ class TaskRestorer {
     ApplyOutcome apply(PlannedTask task, RebuildMode rebuildMode) {
         ApplyOutcome outcome;
         try {
-            outcome = replicaTransaction.execute(replica -> {
+            outcome = targetTransaction.execute(replica -> {
                 ApplyResult result = replicaWriter.apply(task, rebuildMode);
                 if (result.outcome() == ApplyOutcome.SEEDED
                     && !primaryState.isUnchanged(task.taskId(), task.snapshotTime())) {
@@ -85,7 +86,7 @@ class TaskRestorer {
      */
     boolean rollback(AppliedTask task) {
         try {
-            replicaTransaction.executeWithoutResult(replica -> replicaWriter.rollback(task));
+            targetTransaction.executeWithoutResult(replica -> replicaWriter.rollback(task));
         } catch (DataAccessException | TransactionException e) {
             fail(task.taskId(), "ROLLBACK", e);
             return false;

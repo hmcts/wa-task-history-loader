@@ -1,0 +1,38 @@
+# The local replica: where APPLY and ROLLBACK write unless the replica is named as their target, so that a
+# plan can be tried end to end before the replica is touched. PostgreSQL 14, as the real replica is, with the
+# real replica schema of wa-task-management-api (tables, triggers, report functions). It starts with no rows:
+# a trial copies in what the replica holds for each task just before it applies that task. Nothing replicates
+# into it.
+#
+#   docker compose -f docker-compose.replica.yml up -d --wait   start it; the first start builds the schema
+#   docker compose -f docker-compose.replica.yml down           stop it; the data stays in the volume
+#   docker compose -f docker-compose.replica.yml down -v        throw it away
+#
+# It is a project of its own, so throwing it away never takes the work database with it. Its address and
+# login are fixed, and history-loader.local-replica in application.yaml names the same ones.
+name: wa-task-history-loader-replica
+
+services:
+  replica-db:
+    image: postgres:14
+    environment:
+      POSTGRES_DB: cft_task_db_replica
+      POSTGRES_USER: loader
+      POSTGRES_PASSWORD: loader
+    ports:
+      # Reachable from this machine only.
+      - "127.0.0.1:5441:5432"
+    volumes:
+      - replica-db-data:/var/lib/postgresql/data
+      # The same copy of the replica migrations the integration tests run.
+      - ./src/integrationTest/resources/replica-schema:/replica-schema:ro
+      - ./docker/replica-schema.sh:/docker-entrypoint-initdb.d/replica-schema.sh:ro
+    healthcheck:
+      # Over TCP, which the server only answers once the schema has been built.
+      test: ["CMD-SHELL", "pg_isready -h localhost -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
+
+volumes:
+  replica-db-data:

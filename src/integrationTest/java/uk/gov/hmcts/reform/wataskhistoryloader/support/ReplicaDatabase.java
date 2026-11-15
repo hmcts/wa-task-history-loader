@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.lifecycle.Startables;
+import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -25,7 +26,8 @@ import java.util.regex.Pattern;
  * src/main/resources/dbreplica/migration (commit 8ca68f4e), run in version order.
  *
  * <p>The same server also carries a second database, {@link #PRIMARY_DB}, standing in for the primary. It
- * has only the tasks table, with the same columns as the replica's.
+ * has only the tasks table, with the same columns as the replica's. A third, {@link #LOCAL_REPLICA_DB}, is
+ * the local replica of a trial: the replica schema again, and no rows.
  *
  * <p>The work database is a server of its own, as it is for an operator: the image docker-compose.yml
  * starts, with one empty database, {@link #WORK_DB}. Nothing in it can be reached from the replica, so a
@@ -38,7 +40,12 @@ public final class ReplicaDatabase {
     public static final String PRIMARY_DB = "cft_task_db";
     public static final String WORK_DB = "task_history_work";
 
+    public static final String LOCAL_REPLICA_DB = "cft_task_db_local";
+
     private static final String REPLICA_DB = "cft_task_db_replica";
+    private static final String TASK_TABLES = """
+        truncate cft_task_db.tasks, cft_task_db.task_history, cft_task_db.reportable_task,
+                 cft_task_db.task_assignments restart identity""";
 
     private static final Pattern VERSION = Pattern.compile("V(\\d+)\\.(\\d+)\\.(\\d+)__.*\\.sql");
 
@@ -59,6 +66,7 @@ public final class ReplicaDatabase {
     private static final Map<String, HikariDataSource> WORK_AREAS = new ConcurrentHashMap<>();
 
     private static HikariDataSource replica;
+    private static HikariDataSource localReplica;
     private static HikariDataSource primary;
     private static HikariDataSource work;
 
@@ -95,6 +103,11 @@ public final class ReplicaDatabase {
         return new JdbcTemplate(primary());
     }
 
+    public static synchronized JdbcTemplate localReplicaJdbc() {
+        start();
+        return new JdbcTemplate(localReplica);
+    }
+
     /**
      * The work database with no work area chosen: name its tables with their schema.
      */
@@ -104,14 +117,25 @@ public final class ReplicaDatabase {
     }
 
     /**
-     * Points an application context at the three databases, with the given schema as its work area.
+     * Points an application context at the databases, with the given schema as its work area. APPLY and
+     * ROLLBACK write to the replica.
      */
     public static void connect(DynamicPropertyRegistry registry, String workSchema) {
+        connect(registry, workSchema, Target.REPLICA);
+    }
+
+    /**
+     * Points an application context at the databases, with the given schema as its work area and the given
+     * database as the one APPLY and ROLLBACK write to.
+     */
+    public static void connect(DynamicPropertyRegistry registry, String workSchema, Target target) {
         start();
         connect(registry, "primary", CONTAINER, PRIMARY_DB);
         connect(registry, "replica", CONTAINER, REPLICA_DB);
+        connect(registry, "local-replica", CONTAINER, LOCAL_REPLICA_DB);
         connect(registry, "work", WORK_CONTAINER, WORK_DB);
         registry.add("history-loader.work-schema", () -> workSchema);
+        registry.add("history-loader.apply.target", target::name);
     }
 
     private static void connect(DynamicPropertyRegistry registry, String name, PostgreSQLContainer<?> server,
@@ -122,18 +146,17 @@ public final class ReplicaDatabase {
     }
 
     /**
-     * Empties every task table on the replica and the primary, and drops the given work schemas.
+     * Empties every task table on the replica, the local replica and the primary, and drops the given work
+     * schemas.
      */
     public static void reset(String... workSchemas) {
         JdbcTemplate workJdbc = workJdbc();
         for (String schema : workSchemas) {
             workJdbc.execute("drop schema if exists " + schema + " cascade");
         }
-        JdbcTemplate replicaJdbc = replicaJdbc();
         // TRUNCATE does not fire the row triggers on tasks.
-        replicaJdbc.execute("""
-            truncate cft_task_db.tasks, cft_task_db.task_history, cft_task_db.reportable_task,
-                     cft_task_db.task_assignments restart identity""");
+        replicaJdbc().execute(TASK_TABLES);
+        localReplicaJdbc().execute(TASK_TABLES);
         primaryJdbc().execute("truncate cft_task_db.tasks");
     }
 
@@ -143,23 +166,36 @@ public final class ReplicaDatabase {
         }
         Startables.deepStart(CONTAINER, WORK_CONTAINER).join();
         work = dataSource(WORK_CONTAINER, WORK_DB, 2);
-        replica = dataSource(CONTAINER, REPLICA_DB, 4);
-        // The migrations name several tables without their schema, as Flyway's default schema allows.
-        replica.setConnectionInitSql("set search_path = cft_task_db, public");
+        replica = replicaSchemaDataSource(REPLICA_DB, 4);
         JdbcTemplate replicaJdbc = new JdbcTemplate(replica);
         replicaJdbc.execute("create role reader");
-        replicaJdbc.execute("create schema cft_task_db");
-        for (Resource migration : migrations()) {
-            replicaJdbc.execute(read(migration)
-                                    .replace("${dbReplicaUserName}", "postgres")
-                                    .replace("${dbReaderUsername}", "reader"));
-        }
+        buildReplicaSchema(replicaJdbc);
+
+        replicaJdbc.execute("create database " + LOCAL_REPLICA_DB);
+        localReplica = replicaSchemaDataSource(LOCAL_REPLICA_DB, 2);
+        buildReplicaSchema(new JdbcTemplate(localReplica));
 
         replicaJdbc.execute("create database " + PRIMARY_DB);
         primary = dataSource(CONTAINER, PRIMARY_DB, 4);
         JdbcTemplate primaryJdbc = new JdbcTemplate(primary);
         primaryJdbc.execute("create schema cft_task_db");
         primaryJdbc.execute(primaryTasksDdl(replicaJdbc));
+    }
+
+    private static HikariDataSource replicaSchemaDataSource(String database, int connections) {
+        HikariDataSource dataSource = dataSource(CONTAINER, database, connections);
+        // The migrations name several tables without their schema, as Flyway's default schema allows.
+        dataSource.setConnectionInitSql("set search_path = cft_task_db, public");
+        return dataSource;
+    }
+
+    private static void buildReplicaSchema(JdbcTemplate jdbc) {
+        jdbc.execute("create schema cft_task_db");
+        for (Resource migration : migrations()) {
+            jdbc.execute(read(migration)
+                             .replace("${dbReplicaUserName}", "postgres")
+                             .replace("${dbReaderUsername}", "reader"));
+        }
     }
 
     private static String jdbcUrl(PostgreSQLContainer<?> server, String database) {

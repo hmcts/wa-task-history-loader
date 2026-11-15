@@ -1,0 +1,91 @@
+package uk.gov.hmcts.reform.wataskhistoryloader.apply;
+
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.sql.PreparedStatement;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+/**
+ * Fills the local replica of a trial (docker-compose.replica.yml). Before a task is applied there, it is given
+ * what the replica holds for that task: the task's row, its history and its report records, under the ids
+ * they have on the replica. APPLY then finds on the local replica exactly what it would find on the real one.
+ *
+ * <p>The replica is only read, in one statement, so its four tables are seen as they stand at one moment.
+ * Rows travel as JSON, written by the replica and read back by the local replica, as everywhere in this tool.
+ */
+@Repository
+class LocalReplicaCopier {
+
+    /**
+     * A table of the replica that holds rows per task.
+     *
+     * @param numberedBy the column a sequence numbers its rows by, if it has one
+     */
+    private record TaskTable(String name, String numberedBy) {
+
+        String qualifiedName() {
+            return "cft_task_db." + name;
+        }
+    }
+
+    /**
+     * In the order they are copied. The task rows go first: writing one makes the local replica's triggers
+     * add a history row and report records of their own, and the copies of those tables then replace them.
+     */
+    private static final List<TaskTable> TABLES = List.of(
+        new TaskTable("tasks", null),
+        new TaskTable("task_history", "update_id"),
+        new TaskTable("reportable_task", "update_id"),
+        new TaskTable("task_assignments", "assignment_id"));
+
+    private static final String READ = TABLES.stream()
+        .map(table -> "(select coalesce(jsonb_agg(to_jsonb(r)), '[]')::text from %s r where r.task_id in (:ids)) as %s"
+            .formatted(table.qualifiedName(), table.name()))
+        .collect(Collectors.joining(",\n       ", "select ", ""));
+
+    private static final String DELETE = "delete from %s where task_id in (:ids)";
+
+    private static final String INSERT = """
+        insert into %1$s select * from jsonb_populate_recordset(null::%1$s, cast(:rows as jsonb))""";
+
+    /** New rows must be numbered after every copied one, as they are on the replica. */
+    private static final String MOVE_SEQUENCE_PAST_COPIES = """
+        select setval(pg_get_serial_sequence('%1$s', '%2$s'), max(%2$s)) from %1$s having max(%2$s) is not null""";
+
+    private final NamedParameterJdbcTemplate replicaJdbc;
+    private final NamedParameterJdbcTemplate localJdbc;
+    private final TransactionTemplate localTransaction;
+
+    LocalReplicaCopier(@Qualifier("replicaJdbc") NamedParameterJdbcTemplate replicaJdbc,
+                       @Qualifier("localReplicaJdbc") NamedParameterJdbcTemplate localJdbc,
+                       @Qualifier("localReplicaTransaction") TransactionTemplate localTransaction) {
+        this.replicaJdbc = replicaJdbc;
+        this.localJdbc = localJdbc;
+        this.localTransaction = localTransaction;
+    }
+
+    /**
+     * Replaces whatever the local replica holds for the given tasks with what the replica holds for them now.
+     * A task the replica does not have is left absent here too.
+     */
+    void copy(List<String> taskIds) {
+        Map<String, List<String>> tasks = Map.of("ids", taskIds);
+        Map<String, Object> rows = replicaJdbc.queryForMap(READ, tasks);
+
+        localTransaction.executeWithoutResult(local -> {
+            for (TaskTable table : TABLES) {
+                localJdbc.update(DELETE.formatted(table.qualifiedName()), tasks);
+                localJdbc.update(INSERT.formatted(table.qualifiedName()), Map.of("rows", rows.get(table.name())));
+                if (table.numberedBy() != null) {
+                    localJdbc.execute(MOVE_SEQUENCE_PAST_COPIES.formatted(table.qualifiedName(), table.numberedBy()),
+                                      Map.of(), PreparedStatement::execute);
+                }
+            }
+        });
+    }
+}

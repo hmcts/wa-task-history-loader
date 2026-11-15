@@ -10,6 +10,7 @@ import uk.gov.hmcts.reform.wataskhistoryloader.apply.PlannedTask.HistoryRows;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.PrimaryStateRepository.SlotState;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.RebuildMode;
+import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
 import uk.gov.hmcts.reform.wataskhistoryloader.schema.SettingRepository;
 
 import java.time.LocalDateTime;
@@ -22,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -44,6 +46,8 @@ class ApplyStepTest {
     @Mock
     private TaskRestorer taskRestorer;
     @Mock
+    private LocalReplicaCopier localReplicaCopier;
+    @Mock
     private PrimaryStateRepository primaryState;
     @Mock
     private SettingRepository settingRepository;
@@ -55,9 +59,11 @@ class ApplyStepTest {
     void setUp() {
         properties = new LoaderProperties();
         properties.setMode(LoaderProperties.Mode.RESTORE);
+        properties.getApply().setTarget(Target.REPLICA);
         properties.getApply().setEnabled(true);
         properties.getApply().setReplicationSlot(SLOT);
-        step = new ApplyStep(properties, applyRepository, taskRestorer, primaryState, settingRepository);
+        step = new ApplyStep(
+            properties, applyRepository, taskRestorer, localReplicaCopier, primaryState, settingRepository);
     }
 
     @Test
@@ -88,14 +94,64 @@ class ApplyStepTest {
     }
 
     @Test
-    void checksTheReplicaBeforeFetchingTasksToApply() {
+    void claimsTheWorkAreaAndChecksTheReplicaBeforeFetchingTasksToApply() {
         when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of());
 
         step.run();
 
         InOrder order = inOrder(taskRestorer, applyRepository);
+        order.verify(applyRepository).claimFor(Target.REPLICA);
         order.verify(taskRestorer).checkReplica();
         order.verify(applyRepository).nextPlanned("", PAGE);
+    }
+
+    @Test
+    void appliesNothingWhenTheWorkAreaBelongsToAnotherTarget() {
+        doThrow(new IllegalStateException("holds the plan and the audit of an APPLY to LOCAL"))
+            .when(applyRepository).claimFor(Target.REPLICA);
+
+        assertThatThrownBy(() -> step.run())
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("APPLY to LOCAL");
+
+        nothingWasApplied();
+    }
+
+    // ---------------------------------------------------------------- a trial on the local replica
+
+    @Test
+    void theTargetIsTheLocalReplicaUnlessTheReplicaIsNamed() {
+        assertThat(new LoaderProperties().getApply().getTarget()).isEqualTo(Target.LOCAL);
+    }
+
+    @Test
+    void trialNeedsNoSwitchAndHasNoReplicationToWaitFor() {
+        runAsTrial();
+        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of());
+
+        step.run();
+
+        verify(applyRepository).claimFor(Target.LOCAL);
+        verify(applyRepository, never()).hasPlannedTaskRowCopies();
+        verifyNoInteractions(primaryState, settingRepository);
+    }
+
+    @Test
+    void trialGivesTheLocalReplicaEachPageOfTasksBeforeApplyingThem() {
+        runAsTrial();
+        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of(T1, T2));
+        when(applyRepository.nextPlanned("t2", PAGE)).thenReturn(List.of(T3));
+        when(applyRepository.nextPlanned("t3", PAGE)).thenReturn(List.of());
+        when(taskRestorer.apply(any(), any())).thenReturn(ApplyOutcome.INSERTED);
+
+        step.run();
+
+        InOrder order = inOrder(localReplicaCopier, taskRestorer);
+        order.verify(localReplicaCopier).copy(List.of("t1", "t2"));
+        order.verify(taskRestorer).apply(T1, RebuildMode.REPLACE);
+        order.verify(taskRestorer).apply(T2, RebuildMode.REPLACE);
+        order.verify(localReplicaCopier).copy(List.of("t3"));
+        order.verify(taskRestorer).apply(T3, RebuildMode.REPLACE);
     }
 
     // ---------------------------------------------------------------- replication gate
@@ -217,6 +273,7 @@ class ApplyStepTest {
         order.verify(taskRestorer).apply(T2, RebuildMode.REPLACE);
         order.verify(taskRestorer).apply(T3, RebuildMode.REPLACE);
         verify(taskRestorer, times(3)).apply(any(), any());
+        verifyNoInteractions(localReplicaCopier);
     }
 
     @Test
@@ -255,6 +312,12 @@ class ApplyStepTest {
         assertThatCode(() -> step.run()).doesNotThrowAnyException();
 
         verify(taskRestorer).apply(T3, RebuildMode.REPLACE);
+    }
+
+    private void runAsTrial() {
+        properties.getApply().setTarget(Target.LOCAL);
+        properties.getApply().setEnabled(false);
+        properties.getApply().setReplicationSlot(null);
     }
 
     private void slotIs(SlotState state) {

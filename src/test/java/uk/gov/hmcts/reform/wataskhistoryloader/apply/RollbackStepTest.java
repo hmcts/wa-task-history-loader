@@ -7,6 +7,7 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
+import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
 
 import java.util.List;
 
@@ -14,6 +15,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -40,6 +44,7 @@ class RollbackStepTest {
     @BeforeEach
     void setUp() {
         properties = new LoaderProperties();
+        properties.getApply().setTarget(Target.REPLICA);
         properties.getApply().setEnabled(true);
         step = new RollbackStep(properties, applyRepository, taskRestorer);
     }
@@ -61,14 +66,42 @@ class RollbackStepTest {
     }
 
     @Test
-    void checksTheReplicaBeforeFetchingAppliedTasks() {
+    void claimsTheWorkAreaAndChecksTheReplicaBeforeFetchingAppliedTasks() {
         when(applyRepository.nextApplied("", PAGE)).thenReturn(List.of());
 
         step.run();
 
         InOrder order = inOrder(taskRestorer, applyRepository);
+        order.verify(applyRepository).claimFor(Target.REPLICA);
         order.verify(taskRestorer).checkReplica();
         order.verify(applyRepository).nextApplied("", PAGE);
+    }
+
+    @Test
+    void rollsNothingBackWhenTheAuditBelongsToAnotherTarget() {
+        doThrow(new IllegalStateException("holds the plan and the audit of an APPLY to LOCAL"))
+            .when(applyRepository).claimFor(Target.REPLICA);
+
+        assertThatThrownBy(() -> step.run())
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("APPLY to LOCAL");
+
+        verify(applyRepository, never()).nextApplied(anyString(), anyInt());
+        verifyNoInteractions(taskRestorer);
+    }
+
+    @Test
+    void trialIsRolledBackWithoutTheSwitch() {
+        properties.getApply().setTarget(Target.LOCAL);
+        properties.getApply().setEnabled(false);
+        when(applyRepository.nextApplied("", PAGE)).thenReturn(List.of(T1));
+        when(applyRepository.nextApplied("t1", PAGE)).thenReturn(List.of());
+        when(taskRestorer.rollback(T1)).thenReturn(true);
+
+        step.run();
+
+        verify(applyRepository).claimFor(Target.LOCAL);
+        verify(taskRestorer).rollback(T1);
     }
 
     @Test

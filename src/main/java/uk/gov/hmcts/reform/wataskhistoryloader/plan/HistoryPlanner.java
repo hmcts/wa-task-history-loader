@@ -28,7 +28,9 @@ public class HistoryPlanner {
     public TaskPlan plan(TaskEvidence evidence) {
         Scope scope = Scope.of(evidence, settings);
         if (scope.isRefused()) {
+
             String taskId = evidence.snapshot().taskId();
+
             return new TaskPlan(taskId, evidence.onReplica(), scope.refusal(), false, List.of(),
                                 List.of(new PlanIssue(taskId, scope.refusalReason(), null, null)),
                                 scope.refusalReason());

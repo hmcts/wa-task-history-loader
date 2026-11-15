@@ -7,10 +7,13 @@ It follows the approach of `ccd-audit-loader` (pull what happened out of App Ins
 database that should have had it) and adds the primary database as a second, exact source.
 
 Everything the tool works out is kept in a work database on your own machine, a throwaway PostgreSQL in
-Docker. The replica is only read until `APPLY` is run with an explicit switch, and what `APPLY` sends it is
-finished rows for its own tables: the tool never creates a schema, a table or a function there, not even a
-temporary one. Until that switch is set, the tool's connections to the replica are read-only, so the
-database itself refuses a write.
+Docker. The replica is only read until `APPLY` is run with the replica named as its target and an explicit
+switch, and what `APPLY` sends it then is finished rows for its own tables: the tool never creates a schema,
+a table or a function there, not even a temporary one. Until both are set, the tool's connections to the
+replica are read-only, so the database itself refuses a write.
+
+Left to itself, `APPLY` is a trial: the plan, made from the real replica, is applied to a second database
+in Docker, the local replica, so the whole run can be seen end to end before the replica is touched.
 
 ## The problem it solves
 
@@ -50,8 +53,8 @@ One step runs per start: `--history-loader.command=<STEP>`.
 | `PLAN` | Works out the missing history rows, task by task, reading the replica's history | Work database only |
 | `REPORT` | Prints the plan: rows by action and confidence, tasks by outcome, evidence left out | Nothing |
 | `BACKTEST` | Compares a plan made over an intact period with the real history | Work database only |
-| `APPLY` | Inserts the rows, copies missing or stale task rows, rebuilds report records | **Replica data** |
-| `ROLLBACK` | Removes what `APPLY` added and restores the report records | **Replica data** |
+| `APPLY` | Inserts the rows, copies missing or stale task rows, rebuilds report records | The local replica; with `apply.target=REPLICA`, **replica data** |
+| `ROLLBACK` | Removes what `APPLY` added and restores the report records | The local replica; with `apply.target=REPLICA`, **replica data** |
 
 ### The work database
 
@@ -112,9 +115,11 @@ Run them in order. Each is a reason to stop.
 2. **Back-test on an intact period.** Same code, `mode=BACKTEST`, its own work schema. It hides real
    history, rebuilds it, and reports per action how many real rows were rebuilt, how far the times are
    off, and how often user, state and assignee match. This is the measured accuracy.
-3. **Rehearsal on a restored copy of the replica.** The full run including `APPLY` and `ROLLBACK`, with
-   `apply.skip-replication-check=true`. Compare report tables before and after.
-4. **Production.** `APPLY` with `apply.max-tasks=100` first, check, then the rest.
+3. **Trial on the local replica.** `APPLY` and `ROLLBACK` as they come, without naming the replica: the
+   plan is applied to the [local replica](#the-trial-on-the-local-replica), which is given the replica's own
+   rows of each task first. Look at the history and the report records it ends up with.
+4. **Production.** `APPLY` with `apply.target=REPLICA`, `apply.enabled=true` and `apply.max-tasks=100`
+   first, check, then the rest.
 
 ## Running it
 
@@ -131,7 +136,7 @@ Connection settings come from the environment:
 | Variable | Meaning |
 |---|---|
 | `PRIMARY_DB_HOST`, `PRIMARY_DB_PORT`, `PRIMARY_DB_NAME`, `PRIMARY_DB_USERNAME`, `PRIMARY_DB_PASSWORD`, `PRIMARY_DB_OPTIONS` | Primary; only ever read |
-| `REPLICA_DB_HOST`, `REPLICA_DB_PORT`, `REPLICA_DB_NAME`, `REPLICA_DB_USERNAME`, `REPLICA_DB_PASSWORD`, `REPLICA_DB_OPTIONS` | Replica; read access to `cft_task_db`, and for `APPLY` and `ROLLBACK` write access to its tables. No right to create anything is needed |
+| `REPLICA_DB_HOST`, `REPLICA_DB_PORT`, `REPLICA_DB_NAME`, `REPLICA_DB_USERNAME`, `REPLICA_DB_PASSWORD`, `REPLICA_DB_OPTIONS` | Replica; read access to `cft_task_db`, and for `APPLY` and `ROLLBACK` with `apply.target=REPLICA` write access to its tables. No right to create anything is needed |
 | `WORK_DB_HOST`, `WORK_DB_PORT`, `WORK_DB_NAME`, `WORK_DB_USERNAME`, `WORK_DB_PASSWORD` | Work database. The defaults are those of `docker-compose.yml`, which reads the same variables, so nothing needs setting |
 | `APP_INSIGHTS_APP_ID` | Application ID of the App Insights resource holding "WA Task Management" |
 | `APP_INSIGHTS_API_KEY` or `APP_INSIGHTS_BEARER_TOKEN` | One of the two. A token: `az account get-access-token --resource https://api.applicationinsights.io --query accessToken -o tsv` |
@@ -167,7 +172,7 @@ done
 Pick a period that ends before replication first stalled. The result stays in
 `task_history_backtest.backtest_result` in the work database. A back-test only reads the replica.
 
-### Restore (gates 1, 3 and 4)
+### Restore (gates 1 and 4)
 
 ```bash
 export LOADER_MODE=RESTORE LOADER_WORK_SCHEMA=task_history_restore
@@ -179,13 +184,17 @@ java -jar build/libs/wa-task-history-loader.jar --history-loader.command=PLAN
 java -jar build/libs/wa-task-history-loader.jar --history-loader.command=REPORT
 ```
 
-After review:
+After review, and after [the trial](#the-trial-on-the-local-replica):
 
 ```bash
 java -jar build/libs/wa-task-history-loader.jar --history-loader.command=APPLY \
-  --history-loader.apply.enabled=true --history-loader.apply.max-tasks=100 \
+  --history-loader.apply.target=REPLICA --history-loader.apply.enabled=true \
+  --history-loader.apply.max-tasks=100 \
   --history-loader.apply.replication-slot=<slot of the task subscription, from pg_replication_slots on the primary>
 ```
+
+Naming the replica is the whole switch-over: the plan, the work schema and every other setting stay as
+they were for the trial.
 
 `APPLY` copies task rows to the replica only when that slot is active and has confirmed everything up to
 the point where `SNAPSHOT` read the primary. Until then a task missing from the replica might only be
@@ -198,7 +207,8 @@ already restored.
 To undo:
 
 ```bash
-java -jar build/libs/wa-task-history-loader.jar --history-loader.command=ROLLBACK --history-loader.apply.enabled=true
+java -jar build/libs/wa-task-history-loader.jar --history-loader.command=ROLLBACK \
+  --history-loader.apply.target=REPLICA --history-loader.apply.enabled=true
 ```
 
 Rollback removes every history row the tool inserted and puts the report records back. Two things it
@@ -211,6 +221,67 @@ does not reverse:
 
 Run `PLAN` again after a rollback. When the restore is accepted and rollback is no longer wanted,
 `docker compose down -v` removes the work database. Nothing is left to clean up on the replica.
+
+### The trial on the local replica
+
+```bash
+docker compose -f docker-compose.replica.yml up -d --wait
+```
+
+starts the local replica on `localhost:5441`: PostgreSQL 14, as the real one is, database
+`cft_task_db_replica`, user and password `loader`. Its first start builds the real replica schema from
+`src/integrationTest/resources/replica-schema`, so the tables, the triggers on `tasks` and the report
+functions are the replica's own. It starts with no rows, and nothing replicates into it.
+
+`SNAPSHOT`, `EXTRACT`, `PLAN` and `REPORT` run as always: the plan is made from the real replica. Then:
+
+```bash
+java -jar build/libs/wa-task-history-loader.jar --history-loader.command=APPLY --history-loader.apply.max-tasks=100
+```
+
+`history-loader.apply.target` is `LOCAL` unless it is set, so this changes the local replica and nothing
+else. It needs neither `apply.enabled` nor a replication slot, and the tool's connections to the real
+replica stay read-only whatever else is set. For each page of a hundred tasks, `APPLY` first copies what
+the replica holds for them into the local replica: their `tasks` rows, their history and their report
+records, under the same ids, read in one statement. Then it applies the plan there exactly as it would to
+the replica, so the local replica ends up holding, for those tasks, what the replica would hold.
+
+Look at the result:
+
+```bash
+docker compose -f docker-compose.replica.yml exec replica-db psql -U loader cft_task_db_replica
+```
+
+and undo it, which is a trial of `ROLLBACK` as well:
+
+```bash
+java -jar build/libs/wa-task-history-loader.jar --history-loader.command=ROLLBACK
+```
+
+A work schema serves one target at a time. Its audit holds update ids of the database `APPLY` wrote to;
+on the other database those are other rows, and a `ROLLBACK` from them would delete those. So after a
+trial, `APPLY` and `ROLLBACK` refuse the replica until the trial has been rolled back and `PLAN` has run
+again, and they say so. The switch-over is therefore:
+
+```bash
+java -jar build/libs/wa-task-history-loader.jar --history-loader.command=ROLLBACK
+```
+
+```bash
+java -jar build/libs/wa-task-history-loader.jar --history-loader.command=PLAN
+```
+
+followed by `APPLY` with `apply.target=REPLICA`, as under [Restore](#restore-gates-1-and-4). The second
+`PLAN` works from the same snapshot, the same App Insights records and the same replica, so it is the plan
+that was tried, apart from what replication has delivered in between.
+
+What the trial does not show: how long `APPLY` takes against the replica over the network, whether the
+replica's login may write to its tables, and how `APPLY` shares a task's row lock with replication, since
+nothing else writes to the local replica.
+
+`docker compose -f docker-compose.replica.yml down -v` throws the local replica away. It is a Compose
+project of its own, so the work database is not touched. If a trial was still applied to it, run
+`ROLLBACK` on the new, empty one to clear the trial's audit.
 
 ## Looking at the plan with SQL
 
@@ -244,13 +315,14 @@ rule; the event is certain, its time or user is an estimate).
 
 | Property | Default | Meaning |
 |---|---|---|
+| `history-loader.apply.target` | `LOCAL` | Where `APPLY` and `ROLLBACK` write. `LOCAL` is the trial on the local replica; `REPLICA` is the replica itself and also needs `apply.enabled=true`. |
 | `history-loader.apply.rebuild-mode` | `REPLACE` | `REPLACE` rebuilds report records from nothing: correct values, but `task_assignments.assignment_id` and `reportable_task.update_id` change, and fields an older version of the report function left empty (`outcome`, `agent_name`) are filled in. `MERGE` re-runs the report functions over the existing records as the product's own refresh does: ids stay, but values first set from incomplete history (first assigned, wait time, a wrongly timed assignment end) stay too. Decide with whoever consumes these tables. |
 | `history-loader.planning.include-warnings` | `true` | Rebuild `AddWarning` rows. They do not affect report records. |
 | `history-loader.planning.include-reconfiguration` | `true` | Rebuild `MarkForReconfigure` and reconfiguration `Configure` rows. |
 | `history-loader.planning.duplicate-creation-row` | `true` | Write a task's first row twice, as Task Management does. Reports count rows, so this keeps rebuilt tasks consistent with their neighbours. |
 | `history-loader.planning.request-time-fraction` | `0.5` | Where inside a request the history time is taken to fall. Tune with the back-test's time error. |
 | `history-loader.planning.settle-period` | `15m` | A primary row changed more recently than this is left for the next run, because it may still be on its way to the replica. |
-| `history-loader.apply.replication-slot` | none | The primary's slot that feeds the replica's tasks table. Required unless `skip-replication-check` is set for a rehearsal on a copy. |
+| `history-loader.apply.replication-slot` | none | The primary's slot that feeds the replica's tasks table. Required for `apply.target=REPLICA`, unless `skip-replication-check` is set because the replica in use is a restored copy that nothing replicates into. |
 | `history-loader.copy-timeout` | `1h` | How long one COPY that reads task rows from the primary (`SNAPSHOT`) or the replica (back-test) may run. It replaces the server's `statement_timeout`, 60 seconds on the production primary, for that statement alone. `0` means no limit. |
 | `history-loader.apply.lock-timeout` | `5s` | How long a statement on the replica waits for a lock, above all a task's row held by replication. After that the task fails, is logged in `apply_failure`, and is picked up by the next `APPLY`. |
 
@@ -289,20 +361,23 @@ is a copy of `src/main/resources/dbreplica/migration` from wa-task-management-ap
 refresh the copy when that schema changes. The other is the work database, on the image
 `docker-compose.yml` starts. Being a separate server, it proves that no step expects a work table on the
 replica, and one test compares every schema, table, function and type of the replica before and after a
-whole restore and rollback.
+whole restore and rollback. The first container also carries a second database with the replica schema,
+which plays the local replica: a trial is planned from one and applied to the other, and the test compares
+every row of the replica before and after.
 
 ## Project layout
 
 Created from [hmcts/spring-boot-template](https://github.com/hmcts/spring-boot-template). The web layer was
 removed: this is a command-line job (`spring.main.web-application-type: none`). The `charts`,
 `infrastructure`, `Dockerfile` and Jenkins files are the template's and are not configured for this job.
-`docker-compose.yml` is the work database.
+`docker-compose.yml` is the work database; `docker-compose.replica.yml` and `docker/replica-schema.sh` are
+the local replica.
 
 | Package | Role |
 |---|---|
 | `snapshot` | `SNAPSHOT`: the queries that read task rows from the primary |
 | `telemetry` | `EXTRACT`: App Insights client, queries, slicing |
 | `plan` | `PLAN`: the timeline walk (`HistoryPlanner`), Task Management's action rules, calibration |
-| `apply` | `APPLY` and `ROLLBACK`. `ReplicaWriter` holds every statement that changes the replica; `TaskRestorer` runs one task in one replica transaction and keeps the audit; `ApplyRepository` is the work database's side |
+| `apply` | `APPLY` and `ROLLBACK`. `ReplicaWriter` holds every statement that changes the replica; `TaskRestorer` runs one task in one replica transaction and keeps the audit; `ApplyRepository` is the work database's side; `LocalReplicaCopier` gives the local replica the replica's rows of the tasks a trial is about to apply |
 | `report` | `REPORT` and `BACKTEST` |
 | `schema` | The work database: its tables (`sql/work_schema.sql`) and the `COPY` that brings rows into them |

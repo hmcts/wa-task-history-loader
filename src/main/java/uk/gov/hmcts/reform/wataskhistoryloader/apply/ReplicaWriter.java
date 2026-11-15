@@ -21,7 +21,10 @@ import java.util.function.Supplier;
  * the work database and the replica turns them into rows of its own tables, so their columns never pass
  * through this code.
  *
- * <p>Both operations run inside the caller's replica transaction and leave the commit to it.
+ * <p>It writes to the target of the run: the replica, or in a trial the local replica, which holds the same
+ * tables and the same rows for the tasks being applied.
+ *
+ * <p>Both operations run inside the caller's transaction on the target and leave the commit to it.
  */
 @Repository
 class ReplicaWriter {
@@ -78,11 +81,11 @@ class ReplicaWriter {
         set (%1$s) = (select %1$s from jsonb_populate_record(t, cast(:taskRow as jsonb)))
         where t.task_id = :taskId""";
 
-    private final NamedParameterJdbcTemplate replicaJdbc;
+    private final NamedParameterJdbcTemplate targetJdbc;
     private final Supplier<Statements> statements = SingletonSupplier.of(this::buildStatements);
 
-    ReplicaWriter(@Qualifier("replicaJdbc") NamedParameterJdbcTemplate replicaJdbc) {
-        this.replicaJdbc = replicaJdbc;
+    ReplicaWriter(@Qualifier("targetJdbc") NamedParameterJdbcTemplate targetJdbc) {
+        this.targetJdbc = targetJdbc;
     }
 
     private enum ReplicaRow {
@@ -133,9 +136,9 @@ class ReplicaWriter {
             // the report records, exactly as replication would have.
             long lastBefore = lastUpdateId(taskId);
             if (outcome == ApplyOutcome.SEEDED) {
-                replicaJdbc.update(statements.get().insertTask(), Map.of("taskRow", task.taskRow()));
+                targetJdbc.update(statements.get().insertTask(), Map.of("taskRow", task.taskRow()));
             } else {
-                replicaJdbc.update(statements.get().updateTask(), Map.of(TASK_ID, taskId, "taskRow", task.taskRow()));
+                targetJdbc.update(statements.get().updateTask(), Map.of(TASK_ID, taskId, "taskRow", task.taskRow()));
             }
             writtenByTriggers = updateIdsAfter(taskId, lastBefore);
         }
@@ -153,17 +156,17 @@ class ReplicaWriter {
     void rollback(AppliedTask applied) {
         String taskId = applied.taskId();
         Map<String, String> task = Map.of(TASK_ID, taskId);
-        replicaJdbc.queryForList("select 1 from cft_task_db.tasks where task_id = :taskId for update", task);
+        targetJdbc.queryForList("select 1 from cft_task_db.tasks where task_id = :taskId for update", task);
 
         if (applied.seeded()) {
             // The replica had nothing for this task. Deleting the row fires the delete triggers, which write
             // one more history row and touch the report records, so those are cleared afterwards.
-            replicaJdbc.update("delete from cft_task_db.tasks where task_id = :taskId", task);
-            replicaJdbc.update("delete from cft_task_db.task_history where task_id = :taskId", task);
+            targetJdbc.update("delete from cft_task_db.tasks where task_id = :taskId", task);
+            targetJdbc.update("delete from cft_task_db.task_history where task_id = :taskId", task);
         } else if (!applied.insertedRows().isEmpty()) {
             // A task row that was brought up to date stays up to date, and so does the history row its
             // update wrote: that row is the real record of the task's current state.
-            replicaJdbc.update("delete from cft_task_db.task_history where update_id in (:updateIds)",
+            targetJdbc.update("delete from cft_task_db.task_history where update_id in (:updateIds)",
                                Map.of("updateIds", applied.insertedRows()));
         }
 
@@ -180,7 +183,7 @@ class ReplicaWriter {
      * so holding the row keeps the two from interleaving on this task.
      */
     private ReplicaRow lock(PlannedTask task) {
-        List<Boolean> behind = replicaJdbc.queryForList(
+        List<Boolean> behind = targetJdbc.queryForList(
             LOCK_TASK, Map.of(TASK_ID, task.taskId(), "snapshotTime", task.snapshotTime()), Boolean.class);
         if (behind.isEmpty()) {
             return ReplicaRow.MISSING;
@@ -203,7 +206,7 @@ class ReplicaWriter {
         if (rows.isEmpty()) {
             return List.of();
         }
-        List<Long> updateIds = replicaJdbc.queryForList(
+        List<Long> updateIds = targetJdbc.queryForList(
             statements.get().insertHistory(), Map.of(ROWS, rows.json()), Long.class);
         if (updateIds.size() != rows.count()) {
             throw new IllegalStateException("the history row the plan copies from no longer exists");
@@ -213,48 +216,48 @@ class ReplicaWriter {
 
     private boolean historyHasAnyOf(HistoryRows rows) {
         return Boolean.TRUE.equals(
-            replicaJdbc.queryForObject(HISTORY_HAS_ANY_OF, Map.of(ROWS, rows.json()), Boolean.class));
+            targetJdbc.queryForObject(HISTORY_HAS_ANY_OF, Map.of(ROWS, rows.json()), Boolean.class));
     }
 
     private long lastUpdateId(String taskId) {
-        Long last = replicaJdbc.queryForObject(
+        Long last = targetJdbc.queryForObject(
             "select coalesce(max(update_id), 0) from cft_task_db.task_history where task_id = :taskId",
             Map.of(TASK_ID, taskId), Long.class);
         return last == null ? 0 : last;
     }
 
     private List<Long> updateIdsAfter(String taskId, long updateId) {
-        return replicaJdbc.queryForList("""
+        return targetJdbc.queryForList("""
             select update_id from cft_task_db.task_history
             where task_id = :taskId and update_id > :updateId order by update_id""",
             Map.of(TASK_ID, taskId, "updateId", updateId), Long.class);
     }
 
     private ReportRecords reportRecords(String taskId) {
-        return replicaJdbc.queryForObject(
+        return targetJdbc.queryForObject(
             REPORT_RECORDS, Map.of(TASK_ID, taskId),
             (row, index) -> new ReportRecords(row.getString("reportable_task"), row.getString("task_assignments")));
     }
 
     private boolean hasReportableTask(String taskId) {
-        return Boolean.TRUE.equals(replicaJdbc.queryForObject(
+        return Boolean.TRUE.equals(targetJdbc.queryForObject(
             "select exists (select 1 from cft_task_db.reportable_task where task_id = :taskId)",
             Map.of(TASK_ID, taskId), Boolean.class));
     }
 
     private void deleteReportRecords(String taskId) {
-        replicaJdbc.update("delete from cft_task_db.reportable_task where task_id = :taskId", Map.of(TASK_ID, taskId));
-        replicaJdbc.update("delete from cft_task_db.task_assignments where task_id = :taskId", Map.of(TASK_ID, taskId));
+        targetJdbc.update("delete from cft_task_db.reportable_task where task_id = :taskId", Map.of(TASK_ID, taskId));
+        targetJdbc.update("delete from cft_task_db.task_assignments where task_id = :taskId", Map.of(TASK_ID, taskId));
     }
 
     private void restoreReportRecords(ReportRecords records) {
         if (records.hasReportableTask()) {
-            replicaJdbc.update("""
+            targetJdbc.update("""
                 insert into cft_task_db.reportable_task
                 select * from jsonb_populate_record(null::cft_task_db.reportable_task, cast(:row as jsonb))""",
                 Map.of("row", records.reportableTask()));
         }
-        replicaJdbc.update("""
+        targetJdbc.update("""
             insert into cft_task_db.task_assignments
             select * from jsonb_populate_recordset(null::cft_task_db.task_assignments, cast(:rows as jsonb))""",
             Map.of(ROWS, records.taskAssignments()));
@@ -263,8 +266,8 @@ class ReplicaWriter {
     /** With the replica's own functions, the ones its triggers call. */
     private void rebuildReportRecords(String taskId) {
         Map<String, String> task = Map.of(TASK_ID, taskId);
-        replicaJdbc.execute("select cft_task_db.add_reportable_task(:taskId)", task, PreparedStatement::execute);
-        replicaJdbc.execute("select cft_task_db.add_task_assignments(:taskId)", task, PreparedStatement::execute);
+        targetJdbc.execute("select cft_task_db.add_reportable_task(:taskId)", task, PreparedStatement::execute);
+        targetJdbc.execute("select cft_task_db.add_task_assignments(:taskId)", task, PreparedStatement::execute);
     }
 
     private Statements buildStatements() {
@@ -284,7 +287,7 @@ class ReplicaWriter {
     }
 
     private List<String> columns(String table) {
-        return replicaJdbc.queryForList("""
+        return targetJdbc.queryForList("""
             select column_name from information_schema.columns
             where table_schema = 'cft_task_db' and table_name = :table
             order by ordinal_position""", Map.of("table", table), String.class);
