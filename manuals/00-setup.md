@@ -156,7 +156,6 @@ Pass these inside `--args='...'` when you need them.
 | `history-loader.apply.lock-timeout` | `5s` | How long APPLY waits for a task's row lock before that task fails |
 | `history-loader.planning.batch-size` | `2000` | Tasks planned per batch |
 | `history-loader.planning.match-tolerance` | `1m` | How long after an App Insights record its history row can have been stamped |
-| `history-loader.planning.settle-period` | `15m` | A task changed more recently than this is left for the next run |
 | `history-loader.planning.include-warnings` | `true` | Rebuild `AddWarning` rows |
 | `history-loader.planning.include-reconfiguration` | `true` | Rebuild `MarkForReconfigure` and reconfiguration rows |
 | `history-loader.planning.duplicate-creation-row` | `true` | Write a task's first row twice, as Task Management does |

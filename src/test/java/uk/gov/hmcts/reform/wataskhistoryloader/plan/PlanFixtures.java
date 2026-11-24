@@ -104,15 +104,9 @@ public final class PlanFixtures {
     /** Plan settings: a seven day gap, and a row is stamped at most five seconds after its record. */
     public static final class SettingsBuilder {
         private Duration matchTolerance = Duration.ofSeconds(5);
-        private Duration settlePeriod = Duration.ofHours(1);
         private boolean duplicateCreationRow = true;
         private boolean includeWarnings = true;
         private boolean includeReconfiguration = true;
-
-        public SettingsBuilder settlePeriod(Duration value) {
-            this.settlePeriod = value;
-            return this;
-        }
 
         public SettingsBuilder duplicateCreationRow(boolean value) {
             this.duplicateCreationRow = value;
@@ -130,7 +124,7 @@ public final class PlanFixtures {
         }
 
         public PlanSettings build() {
-            return new PlanSettings(GAP_START, GAP_END, AS_OF, matchTolerance, settlePeriod,
+            return new PlanSettings(GAP_START, GAP_END, AS_OF, matchTolerance,
                                     duplicateCreationRow, includeWarnings, includeReconfiguration);
         }
     }

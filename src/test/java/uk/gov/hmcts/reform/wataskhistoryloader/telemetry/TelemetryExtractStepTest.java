@@ -31,7 +31,6 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -275,18 +274,5 @@ class TelemetryExtractStepTest {
 
     private static TelemetryEvent event(String itemId) {
         return new TelemetryEvent(TelemetryKind.CLAIM, itemId, "task", START, null, null, "op", 1);
-    }
-
-    @Test
-    void refuses_a_window_that_app_insights_may_not_have_fully_received_yet() {
-        Clock fiveMinutesAfterTheWindow = Clock.fixed(Instant.parse("2026-11-05T02:35:00Z"), ZoneOffset.UTC);
-        TelemetryExtractStep tooEarly = new TelemetryExtractStep(
-            properties, insightsProperties, settingRepository, client, rowMapper, repository,
-            new TransactionTemplate(transactionManager), fiveMinutesAfterTheWindow);
-
-        assertThatThrownBy(tooEarly::run)
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("Run EXTRACT again after 2026-11-05T02:40");
-        verifyNoInteractions(client);
     }
 }

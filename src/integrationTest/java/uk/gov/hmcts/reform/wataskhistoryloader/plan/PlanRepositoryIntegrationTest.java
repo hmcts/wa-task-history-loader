@@ -34,7 +34,7 @@ class PlanRepositoryIntegrationTest {
     private static final LocalDateTime GAP_END = LocalDateTime.parse("2026-11-05T12:00:00");
     private static final LocalDateTime AS_OF = LocalDateTime.parse("2026-11-06T00:00:00");
     private static final PlanSettings SETTINGS = new PlanSettings(
-        GAP_START, GAP_END, AS_OF, Duration.ofMinutes(1), Duration.ofMinutes(15), true, true, true);
+        GAP_START, GAP_END, AS_OF, Duration.ofMinutes(1), true, true, true);
     private static final LocalDateTime CREATED = LocalDateTime.parse("2026-11-01T08:00:00");
 
     private final JdbcTemplate replica = ReplicaDatabase.replicaJdbc();

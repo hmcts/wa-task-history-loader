@@ -13,7 +13,6 @@ public record PlanSettings(LocalDateTime gapStart,
                            LocalDateTime gapEnd,
                            LocalDateTime asOf,
                            Duration matchTolerance,
-                           Duration settlePeriod,
                            boolean duplicateCreationRow,
                            boolean includeWarnings,
                            boolean includeReconfiguration) {

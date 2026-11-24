@@ -56,15 +56,13 @@ flowchart TD
     B --> C["Delete the previous plan"]
     C --> D["Take the next 2000 tasks from the snapshot"]
     D --> E["Gather the evidence for each task"]
-    E --> F{"Can this task<br/>be planned now?"}
+    E --> F{"Can this task<br/>be planned?"}
     F -- "no, a person must look" --> U["UNRESOLVED"]
-    F -- "no, it changed too recently" --> V["DEFERRED"]
     F -- "yes" --> G["Walk the task's events in time order<br/>and write a row for each missing change"]
     G --> I{"Anything to insert<br/>or to copy?"}
     I -- "yes" --> J["PLANNED"]
     I -- "no" --> N["NOTHING_TO_DO"]
     U --> S["Save the batch in the work database"]
-    V --> S
     J --> S
     N --> S
     S --> M{"More tasks?"}
@@ -115,7 +113,7 @@ task terminated as completed always has a `Complete` row first. It would be plac
 | `PLANNED` | There are rows to insert, or the task's row must be copied to the replica | APPLY handles it |
 | `NOTHING_TO_DO` | The replica already has everything | Nothing |
 | `UNRESOLVED` | The task cannot be planned from the evidence, usually because the start of its history cannot be established | Left alone. The reason is in `detail` |
-| `DEFERRED` | The task is missing from the replica and changed in the last 15 minutes before the snapshot, so it may only be late | Picked up by the next SNAPSHOT, EXTRACT, PLAN round |
+| `DEFERRED` | Set later by APPLY, not by PLAN: the primary changed the task after the snapshot | Picked up by the next SNAPSHOT, EXTRACT, PLAN, APPLY round |
 | `APPLIED` | Set later by APPLY, not by PLAN | Already done |
 
 Reasons you can find in `task_plan.detail`:
@@ -124,7 +122,6 @@ Reasons you can find in `task_plan.detail`:
 |---|---|
 | `history-without-task-row` | The replica has history for the task but no task row. Should not happen, a person must look |
 | `missing-on-replica-but-created-after-gap` | The task was created after replication resumed and is still missing. That is not caused by the gap |
-| `changed-too-recently` | See `DEFERRED` above |
 | `system-user-unknown` | Calibration found no `Configure` row before the gap, so Task Management's system user id is unknown |
 | `auto-assignee-unknown` | An auto-assigned task was reassigned before any exact row, so its first assignee is not recorded anywhere |
 | `changed-since-snapshot` | Set by APPLY: the primary changed the task after the snapshot |
@@ -171,7 +168,7 @@ The numbers are examples.
 ```text
 Running PLAN in work schema task_history_restore
 Calibrated on the PT168H before the gap: system user ...
-Planned 9321 history rows. Tasks by outcome: {PLANNED=4210, NOTHING_TO_DO=43790, UNRESOLVED=95, DEFERRED=118}
+Planned 9321 history rows. Tasks by outcome: {PLANNED=4210, NOTHING_TO_DO=43790, UNRESOLVED=95}
 Finished PLAN
 ```
 
@@ -193,7 +190,7 @@ order by tasks desc;
 -- tasks that could not be planned, with the reason
 select task_id, status, detail
 from task_history_restore.task_plan
-where status in ('UNRESOLVED', 'DEFERRED');
+where status = 'UNRESOLVED';
 
 -- evidence that was left out, by reason
 select issue, event_kind, count(*)
@@ -214,7 +211,6 @@ All are optional and have no environment variable. Pass them in `--args`.
 | `history-loader.planning.include-reconfiguration` | `true` | Rebuild `MarkForReconfigure` and reconfiguration `Configure` rows |
 | `history-loader.planning.duplicate-creation-row` | `true` | Write a task's first row twice, as Task Management does. Reports count rows |
 | `history-loader.planning.match-tolerance` | `1m` | A real row within this time after an App Insights record is taken to be that record's row, so it is not rebuilt twice |
-| `history-loader.planning.settle-period` | `15m` | Tasks changed more recently than this before the snapshot are `DEFERRED` |
 | `history-loader.calibration.lookback` | `7d` | Length of the period before the gap used for calibration |
 
 ## Good to know

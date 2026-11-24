@@ -83,7 +83,6 @@ usually means EXTRACT did not finish.
 
 ```text
 == Tasks by plan outcome ==
-{status=DEFERRED, on_replica=false, copy_task_row=false, tasks=118, rows=0}
 {status=NOTHING_TO_DO, on_replica=true, copy_task_row=false, tasks=43790, rows=0}
 {status=PLANNED, on_replica=false, copy_task_row=true, tasks=1630, rows=4102}
 {status=PLANNED, on_replica=true, copy_task_row=true, tasks=2580, rows=5219}
@@ -97,7 +96,8 @@ usually means EXTRACT did not finish.
 | `copy_task_row` | `true`: APPLY will also copy the task's row from the primary to the replica |
 | `tasks`, `rows` | How many tasks, and how many history rows are planned for them |
 
-**Look for:** `DEFERRED` tasks mean another SNAPSHOT, EXTRACT, PLAN round is needed later.
+**Look for:** `DEFERRED` tasks appear only after APPLY: the primary changed them after the snapshot, so
+another SNAPSHOT, EXTRACT, PLAN, APPLY round is needed.
 `UNRESOLVED` tasks are left alone by APPLY.
 
 ### 3. History rows to insert, by action and how they were established

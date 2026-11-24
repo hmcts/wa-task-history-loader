@@ -31,8 +31,7 @@ class BacktestStepTest {
 
     private static final PlanSettings SETTINGS = new PlanSettings(
         LocalDateTime.parse("2026-11-03T14:08:00"), LocalDateTime.parse("2026-11-04T09:00:00"),
-        LocalDateTime.parse("2026-11-05T12:00:00"), Duration.ofMinutes(1), Duration.ofMinutes(15), true, true,
-        true);
+        LocalDateTime.parse("2026-11-05T12:00:00"), Duration.ofMinutes(1), true, true, true);
 
     @Mock
     private PrimaryTaskSnapshotStep snapshotStep;

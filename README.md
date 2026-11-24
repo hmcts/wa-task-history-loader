@@ -341,7 +341,6 @@ rule; the event is certain, its time or user is an estimate).
 | `history-loader.planning.include-reconfiguration` | `true` | Rebuild `MarkForReconfigure` and reconfiguration `Configure` rows. |
 | `history-loader.planning.duplicate-creation-row` | `true` | Write a task's first row twice, as Task Management does. Reports count rows, so this keeps rebuilt tasks consistent with their neighbours. |
 | `history-loader.planning.match-tolerance` | `1m` | How long after an App Insights record its history row can have been stamped. See [Times](#times). |
-| `history-loader.planning.settle-period` | `15m` | A primary row changed more recently than this is left for the next run, because it may still be on its way to the replica. |
 | `history-loader.apply.replication-slot` | none | The primary's slot that feeds the replica's tasks table. Required for `apply.target=REPLICA`, unless `skip-replication-check` is set because the replica in use is a restored copy that nothing replicates into. |
 | `history-loader.copy-timeout` | `1h` | How long one COPY that reads task rows from the primary (`SNAPSHOT`) or the replica (back-test) may run. It replaces the server's `statement_timeout`, 60 seconds on the production primary, for that statement alone. `0` means no limit. |
 | `history-loader.apply.lock-timeout` | `5s` | How long a statement on the replica waits for a lock, above all a task's row held by replication. After that the task fails, is logged in `apply_failure`, and is picked up by the next `APPLY`. |

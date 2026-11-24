@@ -15,14 +15,16 @@ public record TaskPlan(String taskId,
                        List<PlanIssue> issues,
                        String detail) {
 
+    /**
+     * What PLAN decides. APPLY later moves a PLANNED task in task_plan on to APPLIED, or to DEFERRED when the
+     * primary changed it after the snapshot.
+     */
     public enum Status {
         /** There are rows to insert, or the task row needs copying. */
         PLANNED,
         /** The replica already has everything. */
         NOTHING_TO_DO,
         /** The start of the task's history cannot be established from the available evidence. */
-        UNRESOLVED,
-        /** The task changed too recently to tell a lost update from one still on its way; plan it again later. */
-        DEFERRED
+        UNRESOLVED
     }
 }

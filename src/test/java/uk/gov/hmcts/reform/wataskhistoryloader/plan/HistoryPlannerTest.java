@@ -432,29 +432,17 @@ class HistoryPlannerTest {
         }
 
         @Test
-        void task_changed_after_the_settle_period_began_is_deferred() {
-            TaskPlan plan = plan(evidence(snapshot().lastUpdated(AS_OF.minusHours(1).plusNanos(1000)).build()));
+        void task_missing_from_the_replica_and_changed_a_moment_before_the_snapshot_is_planned_and_copied() {
+            // Created in the gap, so it can never arrive by itself, however recently it changed.
+            TaskSnapshot snapshot = snapshot().lastUpdated(AS_OF.minusSeconds(1)).build();
 
-            assertThat(plan.status()).isEqualTo(Status.DEFERRED);
-            assertThat(plan.detail()).isEqualTo("changed-too-recently");
-            assertThat(plan.rows()).isEmpty();
-            assertThat(plan.syncTaskRow()).isFalse();
-            assertThat(plan.issues()).containsExactly(new PlanIssue(TASK_ID, "changed-too-recently", null, null));
-        }
-
-        @Test
-        void task_changed_exactly_one_settle_period_ago_is_planned() {
-            TaskPlan plan = plan(evidence(snapshot().lastUpdated(AS_OF.minusHours(1)).build()));
+            TaskPlan plan = plan(evidence(snapshot));
 
             assertThat(plan.status()).isEqualTo(Status.PLANNED);
-        }
-
-        @Test
-        void created_after_the_gap_is_reported_before_changed_too_recently() {
-            TaskPlan plan = plan(evidence(snapshot().created(GAP_END.plusDays(1))
-                .lastUpdated(AS_OF.minusMinutes(1)).build()));
-
-            assertUnresolved(plan, "missing-on-replica-but-created-after-gap");
+            assertThat(plan.detail()).isNull();
+            assertThat(plan.syncTaskRow()).isTrue();
+            assertThat(plan.issues()).isEmpty();
+            assertThat(plan.rows()).last().isEqualTo(expectedSnapshotRow(snapshot));
         }
 
         @Test
@@ -1413,29 +1401,11 @@ class HistoryPlannerTest {
             assertThat(plan.syncTaskRow()).isFalse();
         }
 
-        @Test
-        void given_a_change_after_the_gap_that_never_reached_the_replica_is_planned_once_settled() {
-            TaskSnapshot snapshot = snapshotAt("2026-11-11T08:00:00");
-
-            TaskPlan plan = plan(evidence(snapshot).onReplica(TAIL_TIME).rows(baseRow(null)));
-
-            assertThat(plan.rows()).containsExactly(expectedSnapshotRow(snapshot));
-            assertThat(plan.syncTaskRow()).isTrue();
-        }
-
-        @Test
-        void given_a_change_after_the_gap_exactly_one_settle_period_old_counts_as_settled() {
-            TaskSnapshot snapshot = snapshotAt(AS_OF.minusHours(1));
-
-            TaskPlan plan = plan(evidence(snapshot).onReplica(TAIL_TIME).rows(baseRow(null)));
-
-            assertThat(plan.rows()).containsExactly(expectedSnapshotRow(snapshot));
-            assertThat(plan.syncTaskRow()).isTrue();
-        }
-
-        @Test
-        void given_a_recent_change_after_the_gap_may_still_be_on_its_way_so_nothing_is_planned() {
-            TaskSnapshot snapshot = snapshotAt(AS_OF.minusMinutes(10));
+        @ParameterizedTest(name = "changed at {0}")
+        @CsvSource({"2026-11-11T08:00:00", "2026-11-12T09:59:59"})
+        void given_a_change_after_the_gap_the_replica_row_is_behind_is_left_to_replication(String changedAt) {
+            // The replica has the task, so a change after the gap reaches it as usual, however old it is.
+            TaskSnapshot snapshot = snapshotAt(changedAt);
 
             TaskPlan plan = plan(evidence(snapshot).onReplica(TAIL_TIME).rows(baseRow(null)));
 
@@ -1446,7 +1416,7 @@ class HistoryPlannerTest {
 
         @Test
         void given_a_present_task_whose_replica_row_time_is_unknown_counts_as_behind() {
-            TaskSnapshot snapshot = snapshotAt("2026-11-11T08:00:00");
+            TaskSnapshot snapshot = snapshotAt("2026-11-06T12:00:00");
 
             TaskPlan plan = plan(evidence(snapshot).onReplica((LocalDateTime) null).rows(baseRow(null)));
 

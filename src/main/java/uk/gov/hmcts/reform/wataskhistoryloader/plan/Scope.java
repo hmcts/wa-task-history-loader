@@ -37,7 +37,6 @@ record Scope(boolean absent,
 
     static final String HISTORY_WITHOUT_TASK_ROW = "history-without-task-row";
     static final String CREATED_AFTER_GAP = "missing-on-replica-but-created-after-gap";
-    static final String CHANGED_TOO_RECENTLY = "changed-too-recently";
 
     static Scope of(TaskEvidence evidence, PlanSettings settings) {
         TaskSnapshot snapshot = evidence.snapshot();
@@ -51,10 +50,6 @@ record Scope(boolean absent,
         if (absent && !snapshot.created().isBefore(settings.gapEnd())) {
             // A task created after replication resumed should have arrived by itself; this is not the gap.
             return refused(TaskPlan.Status.UNRESOLVED, CREATED_AFTER_GAP);
-        }
-        boolean settled = !snapshot.lastUpdated().isAfter(settings.asOf().minus(settings.settlePeriod()));
-        if (absent && !settled) {
-            return refused(TaskPlan.Status.DEFERRED, CHANGED_TOO_RECENTLY);
         }
 
         LocalDateTime fillStart = settings.gapStart();
@@ -72,13 +67,17 @@ record Scope(boolean absent,
         boolean replicaBehind = evidence.replicaRowUpdated() == null
             || evidence.replicaRowUpdated().isBefore(snapshot.lastUpdated());
 
-        // A change made during the gap was never sent. A later change that still has not arrived after the
-        // settle period was lost too (the replica skips updates to a task it does not have).
-        boolean includeSnapshot = !alreadyOnReplica && (absent || changedInGap || replicaBehind && settled);
+        // A task the replica never had was created while replication was down, and the replica skips every
+        // later update to a row it does not have, so it can never arrive by itself: its current row is missing
+        // however recently it changed. A task the replica has lacks its current row only when that change was
+        // made in the gap; changes after the gap are replicated as usual, and one that has not arrived yet is
+        // merely late. APPLY copies nothing until replication has passed the snapshot, and checks again that
+        // the primary has not changed a task it creates.
+        boolean includeSnapshot = !alreadyOnReplica && (absent || changedInGap);
         boolean snapshotIsCreation = absent
             && ActionRules.startsHistory(snapshot.lastUpdatedAction())
             && snapshot.lastReconfigurationTime() == null;
-        boolean syncTaskRow = includeSnapshot && settled && (absent || replicaBehind);
+        boolean syncTaskRow = includeSnapshot && (absent || replicaBehind);
 
         return new Scope(absent, fillStart, fillEnd, base, includeSnapshot, snapshotIsCreation, syncTaskRow,
                          null, null);

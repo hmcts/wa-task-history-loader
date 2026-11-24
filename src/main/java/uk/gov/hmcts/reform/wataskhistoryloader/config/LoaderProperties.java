@@ -111,10 +111,6 @@ public class LoaderProperties {
          * reconfiguration log lines this close together are one reconfiguration.
          */
         private Duration matchTolerance = Duration.ofMinutes(1);
-        /**
-         * A primary row changed more recently than this may still be on its way to the replica.
-         */
-        private Duration settlePeriod = Duration.ofMinutes(15);
         private boolean duplicateCreationRow = true;
         private boolean includeWarnings = true;
         private boolean includeReconfiguration = true;
