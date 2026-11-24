@@ -110,7 +110,7 @@ final class TaskWalk {
 
     private void create(int index, Step.Creation creation) {
         String action = snapshot.autoAssigned() ? ActionRules.AUTO_ASSIGN : ActionRules.CONFIGURE;
-        Optional<String> user = calibration.systemUser(action).or(() -> calibration.systemUser(ActionRules.CONFIGURE));
+        Optional<String> user = calibration.systemUser();
         if (user.isEmpty()) {
             unresolved = "system-user-unknown";
             return;
@@ -253,7 +253,7 @@ final class TaskWalk {
     }
 
     private void warn(TelemetryEvent event) {
-        Optional<String> user = calibration.systemUser(ActionRules.ADD_WARNING);
+        Optional<String> user = calibration.systemUser();
         if (user.isEmpty()) {
             issue("system-user-unknown", TelemetryKind.WARNING, event.eventTime());
             return;
@@ -263,7 +263,7 @@ final class TaskWalk {
     }
 
     private void markForReconfigure(TelemetryEvent event) {
-        Optional<String> user = calibration.systemUser(ActionRules.MARK_FOR_RECONFIGURE);
+        Optional<String> user = calibration.systemUser();
         if (user.isEmpty()) {
             issue("system-user-unknown", TelemetryKind.MARK_RECONFIGURE, event.eventTime());
             return;
@@ -273,7 +273,7 @@ final class TaskWalk {
     }
 
     private void reconfigure(LocalDateTime time, RowSource source, Confidence confidence, String rule) {
-        Optional<String> user = calibration.systemUser(ActionRules.CONFIGURE);
+        Optional<String> user = calibration.systemUser();
         if (state == null || ActionRules.isClosed(state) || user.isEmpty()) {
             issue(user.isEmpty() ? "system-user-unknown" : "reconfiguration-without-open-task",
                   TelemetryKind.RECONFIGURE, time);

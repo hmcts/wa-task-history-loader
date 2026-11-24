@@ -6,25 +6,25 @@ import org.springframework.stereotype.Repository;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.Calibration;
 
 import java.time.LocalDateTime;
-import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * Learns, from intact history, what the plan cannot read anywhere else: which user id Task Management itself
- * writes for each of its own actions.
+ * Learns, from intact history, what the plan cannot read anywhere else: the user id Task Management itself
+ * writes. Only Task Management's system user writes Configure rows, so they are enough to find it.
  */
 @Repository
 public class CalibrationRepository {
 
-    private static final String SYSTEM_USERS = """
-        select distinct on (update_action) update_action, updated_by
-        from (select update_action, updated_by, count(*) as row_count
-              from cft_task_db.task_history
-              where updated >= :from and updated < :to
-                and update_action in ('Configure', 'AutoAssign', 'AddWarning', 'MarkForReconfigure')
-                and updated_by is not null
-              group by update_action, updated_by) users
-        order by update_action, row_count desc""";
+    private static final String SYSTEM_USER = """
+        select updated_by
+        from cft_task_db.task_history
+        where updated >= :from and updated < :to
+          and update_action = 'Configure'
+          and updated_by is not null
+        group by updated_by
+        order by count(*) desc, updated_by
+        limit 1""";
 
     private final NamedParameterJdbcTemplate replicaJdbc;
 
@@ -33,14 +33,10 @@ public class CalibrationRepository {
     }
 
     /**
-     * Calibrates on the history written in [from, to): for each action, the user who wrote it most often.
+     * Calibrates on the history written in [from, to): the user who wrote the most Configure rows.
      */
     public Calibration calibrate(LocalDateTime from, LocalDateTime to) {
-        Map<String, String> systemUsers = new HashMap<>();
-        replicaJdbc.query(SYSTEM_USERS, Map.of("from", from, "to", to),
-                          row -> {
-                              systemUsers.put(row.getString("update_action"), row.getString("updated_by"));
-                          });
-        return new Calibration(Map.copyOf(systemUsers));
+        List<String> users = replicaJdbc.queryForList(SYSTEM_USER, Map.of("from", from, "to", to), String.class);
+        return new Calibration(users.isEmpty() ? null : users.getFirst());
     }
 }

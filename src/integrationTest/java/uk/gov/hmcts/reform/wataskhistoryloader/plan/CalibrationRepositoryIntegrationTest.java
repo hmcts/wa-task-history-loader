@@ -9,7 +9,6 @@ import uk.gov.hmcts.reform.wataskhistoryloader.support.ReplicaDatabase;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,54 +32,52 @@ class CalibrationRepositoryIntegrationTest {
     }
 
     @Test
-    void theSystemUserOfEachActionIsTheMostFrequentUpdaterInTheWindow() {
+    void theSystemUserIsTheMostFrequentWriterOfConfigureRowsInTheWindow() {
         history("t1", "Configure", "configure-main", INSIDE);
         history("t2", "Configure", "configure-main", INSIDE.plusMinutes(1));
         history("t3", "Configure", "configure-main", INSIDE.plusMinutes(2));
         history("t4", "Configure", "configure-minority", INSIDE.plusMinutes(3));
-        history("t1", "AutoAssign", "auto-main", INSIDE.plusMinutes(4));
-        history("t2", "AutoAssign", "auto-main", INSIDE.plusMinutes(5));
-        history("t3", "AutoAssign", "auto-minority", INSIDE.plusMinutes(6));
-        history("t1", "AddWarning", "warning-only", INSIDE.plusMinutes(7));
 
         Calibration calibration = repository.calibrate(FROM, TO);
 
-        assertThat(calibration.systemUsers()).isEqualTo(Map.of(
-            "Configure", "configure-main", "AutoAssign", "auto-main", "AddWarning", "warning-only"));
+        assertThat(calibration.systemUser()).contains("configure-main");
     }
 
     @Test
-    void rowsOutsideTheWindowAndOfOtherActionsAndWithoutAUserAreIgnoredForSystemUsers() {
+    void rowsOutsideTheWindowAndOfOtherActionsAndWithoutAUserAreIgnored() {
         history("t1", "Configure", "inside-user", INSIDE);
         for (int i = 0; i < 5; i++) {
             history("early-" + i, "Configure", "before-window-user", FROM.minusSeconds(1));
             history("late-" + i, "Configure", "after-window-user", TO);
+            history("auto-" + i, "AutoAssign", "auto-assign-user", INSIDE);
             history("claim-" + i, "Claim", "claim-user", INSIDE);
             history("anon-" + i, "Configure", null, INSIDE);
         }
 
         Calibration calibration = repository.calibrate(FROM, TO);
 
-        assertThat(calibration.systemUsers()).isEqualTo(Map.of("Configure", "inside-user"));
+        assertThat(calibration.systemUser()).contains("inside-user");
     }
 
     @Test
     void theWindowIncludesItsStartAndExcludesItsEnd() {
-        history("at-start", "MarkForReconfigure", "start-user", FROM);
-        history("at-end", "AddWarning", "end-user", TO);
+        history("at-start", "Configure", "start-user", FROM);
+        history("at-end-1", "Configure", "end-user", TO);
+        history("at-end-2", "Configure", "end-user", TO);
 
         Calibration calibration = repository.calibrate(FROM, TO);
 
-        assertThat(calibration.systemUsers()).isEqualTo(Map.of("MarkForReconfigure", "start-user"));
+        assertThat(calibration.systemUser()).contains("start-user");
     }
 
     @Test
-    void anEmptyWindowGivesNoSystemUsers() {
+    void windowWithoutConfigureRowsGivesNoSystemUser() {
         history("outside", "Configure", "someone", FROM.minusDays(1));
+        history("warning", "AddWarning", "someone", INSIDE);
 
         Calibration calibration = repository.calibrate(FROM, TO);
 
-        assertThat(calibration.systemUsers()).isEmpty();
+        assertThat(calibration.systemUser()).isEmpty();
     }
 
     private void history(String taskId, String action, String user, LocalDateTime updated) {

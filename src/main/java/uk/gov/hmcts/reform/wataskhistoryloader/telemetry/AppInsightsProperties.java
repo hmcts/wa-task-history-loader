@@ -29,10 +29,4 @@ public class AppInsightsProperties {
      * The query API silently stops at its own row limit, so a slice that returns this many rows is split.
      */
     private int maxRowsPerQuery = 400_000;
-
-    /**
-     * How long App Insights can take to show a record after it happened. A slice newer than this is not
-     * loaded, because it would be marked complete while records are still arriving.
-     */
-    private Duration ingestionDelay = Duration.ofMinutes(10);
 }

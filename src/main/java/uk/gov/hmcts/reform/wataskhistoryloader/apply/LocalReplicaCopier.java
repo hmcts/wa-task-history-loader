@@ -18,6 +18,9 @@ import java.util.stream.Collectors;
  *
  * <p>The replica is only read, in one statement, so its four tables are seen as they stand at one moment.
  * Rows travel as JSON, written by the replica and read back by the local replica, as everywhere in this tool.
+ *
+ * <p>Copies keep the replica's numbers; the rows the local replica numbers itself take numbers of their own,
+ * from {@link #OWN_NUMBERS_START}, so a copy never meets one of them.
  */
 @Repository
 class LocalReplicaCopier {
@@ -54,9 +57,23 @@ class LocalReplicaCopier {
     private static final String INSERT = """
         insert into %1$s select * from jsonb_populate_recordset(null::%1$s, cast(:rows as jsonb))""";
 
-    /** New rows must be numbered after every copied one, as they are on the replica. */
-    private static final String MOVE_SEQUENCE_PAST_COPIES = """
-        select setval(pg_get_serial_sequence('%1$s', '%2$s'), max(%2$s)) from %1$s having max(%2$s) is not null""";
+    /**
+     * Where the local replica's own numbers start. The rows a trial writes, and those the triggers write for
+     * it, are numbered from here up. Numbered just past the copies, they took numbers the replica had given to
+     * rows of tasks not copied yet, and copying one of those later met the trial's row of the same number.
+     * Numbered from here, they sort after every copy, as new rows do on the replica, and the numbers say which
+     * rows the trial wrote. The replica's numbers are integers far below this: some 62 million in 2026.
+     */
+    static final long OWN_NUMBERS_START = 1_000_000_000L;
+
+    /**
+     * Moves a sequence up to the local replica's own numbers, and never back: a number the trial has used may
+     * still be in the audit. When the sequence is there already, this costs it one number, which is harmless.
+     */
+    private static final String NUMBER_OWN_ROWS_APART = """
+        select setval(s.name, :start)
+        from (select pg_get_serial_sequence('%s', '%s') as name) s
+        where nextval(s.name) < :start""";
 
     private final NamedParameterJdbcTemplate replicaJdbc;
     private final NamedParameterJdbcTemplate localJdbc;
@@ -79,13 +96,16 @@ class LocalReplicaCopier {
         Map<String, Object> rows = replicaJdbc.queryForMap(READ, tasks);
 
         localTransaction.executeWithoutResult(local -> {
+            // Before anything is written, since writing the task rows makes the triggers number rows too.
+            for (TaskTable table : TABLES) {
+                if (table.numberedBy() != null) {
+                    localJdbc.execute(NUMBER_OWN_ROWS_APART.formatted(table.qualifiedName(), table.numberedBy()),
+                                      Map.of("start", OWN_NUMBERS_START), PreparedStatement::execute);
+                }
+            }
             for (TaskTable table : TABLES) {
                 localJdbc.update(DELETE.formatted(table.qualifiedName()), tasks);
                 localJdbc.update(INSERT.formatted(table.qualifiedName()), Map.of("rows", rows.get(table.name())));
-                if (table.numberedBy() != null) {
-                    localJdbc.execute(MOVE_SEQUENCE_PAST_COPIES.formatted(table.qualifiedName(), table.numberedBy()),
-                                      Map.of(), PreparedStatement::execute);
-                }
             }
         });
     }

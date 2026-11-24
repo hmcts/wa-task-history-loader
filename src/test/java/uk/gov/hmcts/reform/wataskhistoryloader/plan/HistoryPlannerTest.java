@@ -27,10 +27,7 @@ import static uk.gov.hmcts.reform.wataskhistoryloader.plan.ActionRules.STATE_UNA
 import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.AS_OF;
 import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.GAP_END;
 import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.GAP_START;
-import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.SYSTEM_AUTO_ASSIGN;
-import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.SYSTEM_CONFIGURE;
-import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.SYSTEM_MARK;
-import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.SYSTEM_WARNING;
+import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.SYSTEM_USER;
 import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.TASK_ID;
 import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.asHistoryRow;
 import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.calibration;
@@ -96,12 +93,12 @@ class HistoryPlannerTest {
     private static HistoryRow baseRow(String assignee) {
         return historyRow().id(BASE_ID).updated(BASE_TIME)
             .action(assignee == null ? ActionRules.CONFIGURE : ActionRules.CLAIM)
-            .by(assignee == null ? SYSTEM_CONFIGURE : assignee)
+            .by(assignee == null ? SYSTEM_USER : assignee)
             .state(assignee == null ? STATE_UNASSIGNED : STATE_ASSIGNED).assignee(assignee).build();
     }
 
     private static HistoryRow tailRow(String assignee) {
-        return historyRow().id(BASE_ID + 1).updated(TAIL_TIME).action(ActionRules.ADD_WARNING).by(SYSTEM_WARNING)
+        return historyRow().id(BASE_ID + 1).updated(TAIL_TIME).action(ActionRules.ADD_WARNING).by(SYSTEM_USER)
             .state(assignee == null ? STATE_UNASSIGNED : STATE_ASSIGNED).assignee(assignee).build();
     }
 
@@ -165,7 +162,7 @@ class HistoryPlannerTest {
                 event(INITIATION).at("2026-11-05T09:00:10").build()));
 
             PlannedRow configure = expectedRow().at("2026-11-05T09:00:10").action(ActionRules.CONFIGURE)
-                .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).observed().rule("initiation-request").build();
+                .by(SYSTEM_USER).state(STATE_UNASSIGNED).observed().rule("initiation-request").build();
             assertThat(plan.rows()).containsExactly(configure, configure, expectedSnapshotRow(snapshot));
             assertThat(plan.status()).isEqualTo(Status.PLANNED);
             assertThat(plan.syncTaskRow()).isTrue();
@@ -179,7 +176,7 @@ class HistoryPlannerTest {
             TaskPlan plan = plan(evidence(snapshot));
 
             PlannedRow configure = expectedRow().at(CREATED).action(ActionRules.CONFIGURE)
-                .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).inferred().rule("task-created-time").build();
+                .by(SYSTEM_USER).state(STATE_UNASSIGNED).inferred().rule("task-created-time").build();
             assertThat(plan.rows()).containsExactly(configure, configure, expectedSnapshotRow(snapshot));
         }
 
@@ -206,8 +203,8 @@ class HistoryPlannerTest {
         }
 
         @Test
-        void first_row_user_is_the_configure_system_user() {
-            CalibrationBuilder calibration = calibration().systemUser(ActionRules.CONFIGURE, "someone-else");
+        void first_row_user_is_the_calibrated_system_user() {
+            CalibrationBuilder calibration = calibration().systemUser("someone-else");
 
             TaskPlan plan = plan(calibration, evidence(snapshot().build()));
 
@@ -217,7 +214,7 @@ class HistoryPlannerTest {
 
         @Test
         void first_row_without_a_known_system_user_leaves_the_task_unresolved() {
-            TaskPlan plan = plan(calibration().withoutSystemUsers(), evidence(snapshot().build()));
+            TaskPlan plan = plan(calibration().withoutSystemUser(), evidence(snapshot().build()));
 
             assertUnresolved(plan, "system-user-unknown");
         }
@@ -235,20 +232,9 @@ class HistoryPlannerTest {
             TaskPlan plan = plan(evidence(snapshot));
 
             PlannedRow autoAssign = expectedRow().at(CREATED).action(ActionRules.AUTO_ASSIGN)
-                .by(SYSTEM_AUTO_ASSIGN).state(STATE_ASSIGNED).assignee("alice").inferred()
+                .by(SYSTEM_USER).state(STATE_ASSIGNED).assignee("alice").inferred()
                 .rule("task-created-time").build();
             assertThat(plan.rows()).containsExactly(autoAssign, autoAssign, expectedSnapshotRow(snapshot));
-        }
-
-        @Test
-        void auto_assign_row_falls_back_to_the_configure_system_user() {
-            TaskSnapshot snapshot = snapshot().autoAssigned(true).state(STATE_ASSIGNED).assignee("alice").build();
-
-            TaskPlan plan = plan(calibration().withoutSystemUser(ActionRules.AUTO_ASSIGN), evidence(snapshot));
-
-            assertThat(rowsBeforeSnapshot(plan)).extracting(PlannedRow::action, PlannedRow::updatedBy)
-                .containsExactly(tuple(ActionRules.AUTO_ASSIGN, SYSTEM_CONFIGURE),
-                                 tuple(ActionRules.AUTO_ASSIGN, SYSTEM_CONFIGURE));
         }
 
         @Test
@@ -260,7 +246,7 @@ class HistoryPlannerTest {
                 event(UNCLAIM).at("2026-11-06T10:00:00").by("alice").build()));
 
             PlannedRow autoAssign = expectedRow().at("2026-11-05T09:00:10").action(ActionRules.AUTO_ASSIGN)
-                .by(SYSTEM_AUTO_ASSIGN).state(STATE_ASSIGNED).assignee("alice").observed()
+                .by(SYSTEM_USER).state(STATE_ASSIGNED).assignee("alice").observed()
                 .rule("initiation-request").build();
             PlannedRow unclaim = expectedRow().at("2026-11-06T10:00:00").action(ActionRules.UNCLAIM).by("alice")
                 .state(STATE_UNASSIGNED).observed().rule("unclaim-request").build();
@@ -280,7 +266,7 @@ class HistoryPlannerTest {
             TaskPlan plan = plan(evidence);
 
             PlannedRow autoAssign = expectedRow().at(CREATED).action(ActionRules.AUTO_ASSIGN)
-                .by(SYSTEM_AUTO_ASSIGN).state(STATE_ASSIGNED).assignee("alice").inferred()
+                .by(SYSTEM_USER).state(STATE_ASSIGNED).assignee("alice").inferred()
                 .rule("task-created-time").build();
             assertThat(plan.rows()).containsExactly(autoAssign, autoAssign, expectedSnapshotRow(snapshot));
             assertThat(plan.issues()).isEmpty();
@@ -356,7 +342,7 @@ class HistoryPlannerTest {
 
         private TaskSnapshot firstRowSnapshot() {
             return snapshot().lastUpdated("2026-11-05T09:00:03").lastUpdatedAction(ActionRules.CONFIGURE)
-                .lastUpdatedBy(SYSTEM_CONFIGURE).build();
+                .lastUpdatedBy(SYSTEM_USER).build();
         }
 
         @Test
@@ -386,7 +372,7 @@ class HistoryPlannerTest {
         void auto_assign_snapshot_is_the_first_row_without_looking_for_a_first_assignee() {
             TaskSnapshot snapshot = snapshot().autoAssigned(true).state(STATE_ASSIGNED).assignee("alice")
                 .lastUpdated("2026-11-05T09:00:03").lastUpdatedAction(ActionRules.AUTO_ASSIGN)
-                .lastUpdatedBy(SYSTEM_AUTO_ASSIGN).build();
+                .lastUpdatedBy(SYSTEM_USER).build();
 
             TaskPlan plan = plan(evidence(snapshot));
 
@@ -405,7 +391,7 @@ class HistoryPlannerTest {
         @Test
         void given_a_reconfigured_task_whose_snapshot_is_a_configure_row_still_gets_a_separate_creation_step() {
             TaskSnapshot snapshot = snapshot().lastUpdated("2026-11-06T10:00:01")
-                .lastUpdatedAction(ActionRules.CONFIGURE).lastUpdatedBy(SYSTEM_CONFIGURE)
+                .lastUpdatedAction(ActionRules.CONFIGURE).lastUpdatedBy(SYSTEM_USER)
                 .reconfiguredAt("2026-11-06T10:00:00.5").build();
 
             TaskPlan plan = plan(evidence(snapshot));
@@ -571,7 +557,7 @@ class HistoryPlannerTest {
 
             assertThat(plan.rows()).extracting(PlannedRow::action, PlannedRow::updatedBy)
                 .containsExactly(tuple(ActionRules.CLAIM, "bob"),
-                                 tuple(ActionRules.ADD_WARNING, SYSTEM_WARNING));
+                                 tuple(ActionRules.ADD_WARNING, SYSTEM_USER));
         }
 
         @Test
@@ -938,12 +924,12 @@ class HistoryPlannerTest {
     class WarningsAndReconfiguration {
 
         @Test
-        void given_a_warning_is_written_by_the_warning_system_user_and_changes_neither_state_nor_assignee() {
+        void given_a_warning_is_written_by_the_system_user_and_changes_neither_state_nor_assignee() {
             TaskPlan plan = plan(presentTask("alice", "alice").events(
                 event(WARNING).at(T1).build()));
 
             assertThat(plan.rows()).containsExactly(
-                baseRowOf(ActionRules.ADD_WARNING, SYSTEM_WARNING, STATE_ASSIGNED, "alice", T1)
+                baseRowOf(ActionRules.ADD_WARNING, SYSTEM_USER, STATE_ASSIGNED, "alice", T1)
                     .snapshotNotes(true).observed().rule("notes-request").build());
         }
 
@@ -962,7 +948,7 @@ class HistoryPlannerTest {
 
         @Test
         void given_a_warning_without_a_known_system_user_is_dropped() {
-            TaskPlan plan = plan(calibration().withoutSystemUser(ActionRules.ADD_WARNING),
+            TaskPlan plan = plan(calibration().withoutSystemUser(),
                                  presentTask("alice", "alice").events(event(WARNING).at(T1).build()));
 
             assertThat(plan.rows()).isEmpty();
@@ -985,13 +971,13 @@ class HistoryPlannerTest {
                 event(MARK_RECONFIGURE).at(T1).build()));
 
             assertThat(plan.rows()).containsExactly(
-                baseRowOf(ActionRules.MARK_FOR_RECONFIGURE, SYSTEM_MARK, STATE_ASSIGNED, "alice", T1)
+                baseRowOf(ActionRules.MARK_FOR_RECONFIGURE, SYSTEM_USER, STATE_ASSIGNED, "alice", T1)
                     .reconfigureRequestedAt(T1).observed().rule("mark-log-line").build());
         }
 
         @Test
         void mark_for_reconfigure_without_a_known_system_user_is_dropped() {
-            TaskPlan plan = plan(calibration().withoutSystemUser(ActionRules.MARK_FOR_RECONFIGURE),
+            TaskPlan plan = plan(calibration().withoutSystemUser(),
                                  presentTask("alice", "alice").events(event(MARK_RECONFIGURE).at(T1).build()));
 
             assertThat(plan.rows()).isEmpty();
@@ -1004,7 +990,7 @@ class HistoryPlannerTest {
                 event(RECONFIGURE).at(T1).build()));
 
             assertThat(plan.rows()).containsExactly(
-                expectedRow().at(T1).action(ActionRules.CONFIGURE).by(SYSTEM_CONFIGURE).state(STATE_ASSIGNED)
+                expectedRow().at(T1).action(ActionRules.CONFIGURE).by(SYSTEM_USER).state(STATE_ASSIGNED)
                     .assignee("alice").reconfiguredAt(T1).observed().rule("reconfigure-log-line").build());
         }
 
@@ -1077,7 +1063,7 @@ class HistoryPlannerTest {
                 event(RECONFIGURE).at("2026-11-05T09:59:58").build()));
 
             PlannedRow exact = expectedRow().at("2026-11-05T10:00:00").action(ActionRules.CONFIGURE)
-                .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).reconfiguredAt("2026-11-05T10:00:00").exact()
+                .by(SYSTEM_USER).state(STATE_UNASSIGNED).reconfiguredAt("2026-11-05T10:00:00").exact()
                 .rule("primary-last-reconfiguration-time").build();
             assertThat(plan.rows()).containsExactly(exact, expectedSnapshotRow(snapshot));
         }
@@ -1106,7 +1092,7 @@ class HistoryPlannerTest {
         @Test
         void the_primarys_last_reconfiguration_after_the_gap_is_not_planned_for_a_present_task() {
             HistoryRow tail = historyRow().id(BASE_ID + 1).updated(TAIL_TIME).action(ActionRules.ADD_WARNING)
-                .by(SYSTEM_WARNING).reconfiguredAt("2026-11-10T09:00:00").build();
+                .by(SYSTEM_USER).reconfiguredAt("2026-11-10T09:00:00").build();
             TaskSnapshot snapshot = snapshotOf(tail);
 
             TaskPlan plan = plan(evidence(snapshot).onReplica().rows(baseRow(null), tail));
@@ -1117,9 +1103,9 @@ class HistoryPlannerTest {
         @Test
         void given_a_reconfigure_line_just_before_the_gap_end_the_reconfiguration_after_the_gap_is_not_repeated() {
             HistoryRow reconfigured = historyRow().id(BASE_ID + 1).updated("2026-11-10T09:00:02")
-                .action(ActionRules.CONFIGURE).by(SYSTEM_CONFIGURE).reconfiguredAt("2026-11-10T09:00:01").build();
+                .action(ActionRules.CONFIGURE).by(SYSTEM_USER).reconfiguredAt("2026-11-10T09:00:01").build();
             TaskSnapshot snapshot = snapshot().created("2026-11-01T09:00:00").lastUpdated("2026-11-10T09:00:02")
-                .lastUpdatedAction(ActionRules.CONFIGURE).lastUpdatedBy(SYSTEM_CONFIGURE)
+                .lastUpdatedAction(ActionRules.CONFIGURE).lastUpdatedBy(SYSTEM_USER)
                 .reconfiguredAt("2026-11-10T09:00:01").build();
 
             TaskPlan plan = plan(evidence(snapshot).onReplica().rows(baseRow(null), reconfigured).events(
@@ -1131,7 +1117,7 @@ class HistoryPlannerTest {
         @Test
         void given_a_snapshot_row_that_is_the_last_reconfiguration_is_not_planned_twice() {
             TaskSnapshot snapshot = snapshot().created("2026-11-01T09:00:00").lastUpdated("2026-11-05T10:00:01")
-                .lastUpdatedAction(ActionRules.CONFIGURE).lastUpdatedBy(SYSTEM_CONFIGURE)
+                .lastUpdatedAction(ActionRules.CONFIGURE).lastUpdatedBy(SYSTEM_USER)
                 .reconfiguredAt("2026-11-05T10:00:00.5").build();
 
             TaskPlan plan = plan(evidence(snapshot).onReplica(BASE_TIME).rows(baseRow(null)).events(
@@ -1143,7 +1129,7 @@ class HistoryPlannerTest {
         @Test
         void given_a_snapshot_row_stamped_just_before_its_reconfiguration_time_is_not_planned_twice() {
             TaskSnapshot snapshot = snapshot().created("2026-11-01T09:00:00").lastUpdated("2026-11-05T10:00:00.995")
-                .lastUpdatedAction(ActionRules.CONFIGURE).lastUpdatedBy(SYSTEM_CONFIGURE)
+                .lastUpdatedAction(ActionRules.CONFIGURE).lastUpdatedBy(SYSTEM_USER)
                 .reconfiguredAt("2026-11-05T10:00:01").build();
 
             TaskPlan plan = plan(evidence(snapshot).onReplica(BASE_TIME).rows(baseRow(null)).events(
@@ -1160,7 +1146,7 @@ class HistoryPlannerTest {
         void given_a_snapshot_row_written_by_the_last_reconfiguration_is_not_planned_twice(
             String action, String assigneeBefore, String assigneeAfter) {
             TaskSnapshot snapshot = snapshot().created("2026-11-01T09:00:00").lastUpdated("2026-11-05T10:00:00.995")
-                .lastUpdatedAction(action).lastUpdatedBy(SYSTEM_CONFIGURE)
+                .lastUpdatedAction(action).lastUpdatedBy(SYSTEM_USER)
                 .state(assigneeAfter == null ? STATE_UNASSIGNED : STATE_ASSIGNED).assignee(assigneeAfter)
                 .reconfiguredAt("2026-11-05T10:00:01").build();
 
@@ -1177,7 +1163,7 @@ class HistoryPlannerTest {
         void given_a_replica_row_written_by_a_reconfiguration_its_log_line_is_not_planned_again(
             String action, String assigneeBefore, String assigneeAfter) {
             HistoryRow reconfigured = historyRow().id(BASE_ID + 1).updated("2026-11-05T10:00:00.995").action(action)
-                .by(SYSTEM_CONFIGURE).state(assigneeAfter == null ? STATE_UNASSIGNED : STATE_ASSIGNED)
+                .by(SYSTEM_USER).state(assigneeAfter == null ? STATE_UNASSIGNED : STATE_ASSIGNED)
                 .assignee(assigneeAfter).reconfiguredAt("2026-11-05T10:00:01").build();
             HistoryRow tail = tailRow(assigneeAfter);
 
@@ -1193,9 +1179,9 @@ class HistoryPlannerTest {
         @Test
         void given_a_replica_row_stamped_just_before_the_last_reconfiguration_time_is_not_planned_again() {
             HistoryRow reconfigured = historyRow().id(BASE_ID + 1).updated("2026-11-05T10:00:00.995")
-                .action(ActionRules.CONFIGURE).by(SYSTEM_CONFIGURE).reconfiguredAt("2026-11-05T10:00:01").build();
+                .action(ActionRules.CONFIGURE).by(SYSTEM_USER).reconfiguredAt("2026-11-05T10:00:01").build();
             HistoryRow tail = historyRow().id(BASE_ID + 2).updated(TAIL_TIME).action(ActionRules.ADD_WARNING)
-                .by(SYSTEM_WARNING).reconfiguredAt("2026-11-05T10:00:01").build();
+                .by(SYSTEM_USER).reconfiguredAt("2026-11-05T10:00:01").build();
             TaskSnapshot snapshot = snapshot().created("2026-11-01T09:00:00").lastUpdated(TAIL_TIME)
                 .reconfiguredAt("2026-11-05T10:00:01").build();
 
@@ -1220,7 +1206,7 @@ class HistoryPlannerTest {
 
         @Test
         void given_a_reconfigure_line_without_a_known_system_user_is_dropped() {
-            TaskPlan plan = plan(calibration().withoutSystemUser(ActionRules.CONFIGURE),
+            TaskPlan plan = plan(calibration().withoutSystemUser(),
                                  presentTask("alice", "alice").events(event(RECONFIGURE).at(T1).build()));
 
             assertThat(plan.rows()).isEmpty();
@@ -1483,7 +1469,7 @@ class HistoryPlannerTest {
         void given_a_real_row_with_the_same_time_and_action_means_the_snapshot_row_is_already_there() {
             TaskSnapshot snapshot = snapshotAt("2026-11-06T12:00:00");
             HistoryRow same = historyRow().id(5).updated("2026-11-06T12:00:00").action(ActionRules.ADD_WARNING)
-                .by(SYSTEM_WARNING).build();
+                .by(SYSTEM_USER).build();
 
             TaskPlan plan = plan(evidence(snapshot).onReplica(BASE_TIME).rows(baseRow(null), same));
 
@@ -1507,7 +1493,7 @@ class HistoryPlannerTest {
         void given_a_real_row_with_the_same_action_at_another_time_is_not_the_snapshot_row() {
             TaskSnapshot snapshot = snapshotAt("2026-11-06T12:00:00");
             HistoryRow other = historyRow().id(5).updated("2026-11-06T12:00:01").action(ActionRules.ADD_WARNING)
-                .by(SYSTEM_WARNING).build();
+                .by(SYSTEM_USER).build();
 
             TaskPlan plan = plan(evidence(snapshot).onReplica(BASE_TIME).rows(baseRow(null), other));
 
@@ -1733,7 +1719,7 @@ class HistoryPlannerTest {
             TaskPlan plan = plan(storyA());
 
             PlannedRow configure = expectedRow().at("2026-11-05T09:00:10").action(ActionRules.CONFIGURE)
-                .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).observed().rule("initiation-request").build();
+                .by(SYSTEM_USER).state(STATE_UNASSIGNED).observed().rule("initiation-request").build();
             PlannedRow claim = expectedRow().at("2026-11-05T10:00:00").action(ActionRules.CLAIM).by("user-u")
                 .state(STATE_ASSIGNED).assignee("user-u").observed().rule("claim-request").build();
             PlannedRow complete = expectedRow().at("2026-11-05T11:00:00").action(ActionRules.COMPLETE)
@@ -1756,7 +1742,7 @@ class HistoryPlannerTest {
                 event(COMPLETE).at("2026-11-05T11:00:00").by("user-u").build()));
 
             PlannedRow configure = expectedRow().at("2026-11-05T09:00:10").action(ActionRules.CONFIGURE)
-                .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).observed().rule("initiation-request").build();
+                .by(SYSTEM_USER).state(STATE_UNASSIGNED).observed().rule("initiation-request").build();
             PlannedRow complete = expectedRow().at("2026-11-05T11:00:00").action(ActionRules.COMPLETE)
                 .by("user-u").state(STATE_COMPLETED).assignee("user-u").terminationProcess(COMPLETION_PROCESS)
                 .observed().rule("complete-request").build();
@@ -1771,7 +1757,7 @@ class HistoryPlannerTest {
             TaskPlan plan = plan(evidence(terminatedAsCompleted));
 
             PlannedRow configure = expectedRow().at(CREATED).action(ActionRules.CONFIGURE)
-                .by(SYSTEM_CONFIGURE).state(STATE_UNASSIGNED).inferred().rule("task-created-time").build();
+                .by(SYSTEM_USER).state(STATE_UNASSIGNED).inferred().rule("task-created-time").build();
             PlannedRow complete = expectedRow().at("2026-11-05T10:59:05").action(ActionRules.COMPLETE)
                 .by("user-u").state(STATE_COMPLETED).assignee("user-u").terminationProcess(COMPLETION_PROCESS)
                 .inferred().rule("complete-before-terminate").build();

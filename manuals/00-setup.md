@@ -160,7 +160,7 @@ Pass these inside `--args='...'` when you need them.
 | `history-loader.planning.include-warnings` | `true` | Rebuild `AddWarning` rows |
 | `history-loader.planning.include-reconfiguration` | `true` | Rebuild `MarkForReconfigure` and reconfiguration rows |
 | `history-loader.planning.duplicate-creation-row` | `true` | Write a task's first row twice, as Task Management does |
-| `history-loader.calibration.lookback` | `7d` | How far before the gap PLAN looks to learn Task Management's own user ids |
+| `history-loader.calibration.lookback` | `7d` | How far before the gap PLAN looks to learn Task Management's system user id |
 | `azure.application-insights.chunk` | `1h` | Length of one App Insights time slice |
 | `azure.application-insights.max-rows-per-query` | `400000` | A slice that returns this many rows is split in two |
 | `azure.application-insights.ingestion-delay` | `10m` | EXTRACT refuses a window that ends more recently than this |

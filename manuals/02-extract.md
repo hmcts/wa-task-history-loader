@@ -1,7 +1,7 @@
 # 2. EXTRACT
 
-**In one sentence:** download from App Insights every record that says "something happened to a task"
-between the gap start and the snapshot, and store it on your machine.
+**In one sentence:** download from App Insights the records of the task requests and reconfigurations
+made between the gap start and the snapshot, and store them on your machine.
 
 ## Why it exists
 
@@ -34,6 +34,22 @@ Two queries run for every time slice.
 
 For requests, the tool also reads the `Task Action:` log line of the same operation. That line says who
 made the request and, for an assign, who the task was given to.
+
+## What it does not collect
+
+Two kinds of change are not asked for.
+
+| Change | Why it is left out |
+|---|---|
+| A termination: the request `DELETE /task/{id}` and its log line `Terminate task-id` | It is a task's last change, so the primary still has that row. [SNAPSHOT](01-snapshot.md) reads it, and [PLAN](03-plan.md) writes it as an exact `Terminate` row with the rule `primary-current-row` |
+| An update that repeats the row before it: a search-index refresh, or a case marked for deletion | The action, the user and the time stay the same, so the row is a copy of the one before it. Only the pair of rows a new task starts with is rebuilt, by PLAN |
+
+So a terminated task has no terminate event in `telemetry_event`, although App Insights shows the log
+line. Its `Terminate` row appears in `planned_row` after PLAN.
+
+A termination is lost in one case: when it was not the task's last change, because the task was
+terminated twice or another request changed it afterwards. Task Management does not check for either.
+Both are rare, and the tool does not report them.
 
 ## Workflow
 
@@ -139,7 +155,7 @@ from task_history_restore.telemetry_event
 group by kind
 order by events desc;
 
--- everything App Insights recorded for one task
+-- everything EXTRACT stored for one task (never a termination: see "What it does not collect")
 select event_time, kind, actor, assignee
 from task_history_restore.telemetry_event
 where task_id = '<id>'

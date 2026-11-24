@@ -256,7 +256,10 @@ else. It needs neither `apply.enabled` nor a replication slot, and the tool's co
 replica stay read-only whatever else is set. For each page of a hundred tasks, `APPLY` first copies what
 the replica holds for them into the local replica: their `tasks` rows, their history and their report
 records, under the same ids, read in one statement. Then it applies the plan there exactly as it would to
-the replica, so the local replica ends up holding, for those tasks, what the replica would hold.
+the replica, so the local replica ends up holding, for those tasks, what the replica would hold. The rows the
+trial writes itself, and those its triggers write, are numbered from 1,000,000,001 up: they sort after every
+copied row, as new rows do on the replica, and never take an id the replica has given to a row of a task
+copied later.
 
 Look at the result, in the `cft_task_db` schema:
 

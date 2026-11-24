@@ -12,9 +12,7 @@ import uk.gov.hmcts.reform.wataskhistoryloader.telemetry.TelemetryKind;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Fluent, typed builders for the planner's inputs and for the rows it is expected to produce.
@@ -29,10 +27,7 @@ public final class PlanFixtures {
     public static final LocalDateTime GAP_END = LocalDateTime.parse("2026-11-10T09:00:00");
     public static final LocalDateTime AS_OF = LocalDateTime.parse("2026-11-12T10:00:00");
 
-    public static final String SYSTEM_CONFIGURE = "system-configure";
-    public static final String SYSTEM_AUTO_ASSIGN = "system-auto-assign";
-    public static final String SYSTEM_WARNING = "system-warning";
-    public static final String SYSTEM_MARK = "system-mark";
+    public static final String SYSTEM_USER = "system-user";
 
     private PlanFixtures() {
     }
@@ -140,31 +135,22 @@ public final class PlanFixtures {
         }
     }
 
-    /** Calibration with a system user for each action the planner may need to write. */
+    /** Calibration that found Task Management's system user. */
     public static final class CalibrationBuilder {
-        private final Map<String, String> systemUsers = new HashMap<>(Map.of(
-            ActionRules.CONFIGURE, SYSTEM_CONFIGURE,
-            ActionRules.AUTO_ASSIGN, SYSTEM_AUTO_ASSIGN,
-            ActionRules.ADD_WARNING, SYSTEM_WARNING,
-            ActionRules.MARK_FOR_RECONFIGURE, SYSTEM_MARK));
+        private String systemUser = SYSTEM_USER;
 
-        public CalibrationBuilder systemUser(String action, String user) {
-            systemUsers.put(action, user);
+        public CalibrationBuilder systemUser(String user) {
+            systemUser = user;
             return this;
         }
 
-        public CalibrationBuilder withoutSystemUser(String action) {
-            systemUsers.remove(action);
-            return this;
-        }
-
-        public CalibrationBuilder withoutSystemUsers() {
-            systemUsers.clear();
+        public CalibrationBuilder withoutSystemUser() {
+            systemUser = null;
             return this;
         }
 
         public Calibration build() {
-            return new Calibration(Map.copyOf(systemUsers));
+            return new Calibration(systemUser);
         }
     }
 
@@ -177,7 +163,7 @@ public final class PlanFixtures {
         private String terminationReason;
         private String terminationProcess;
         private LocalDateTime lastUpdated = ts("2026-11-08T12:00:00");
-        private String lastUpdatedUser = SYSTEM_WARNING;
+        private String lastUpdatedUser = SYSTEM_USER;
         private String lastUpdatedAction = ActionRules.ADD_WARNING;
         private LocalDateTime lastReconfigurationTime;
         private LocalDateTime reconfigureRequestTime;
@@ -256,7 +242,7 @@ public final class PlanFixtures {
         private long updateId = 1;
         private LocalDateTime updated = ts("2026-11-03T10:00:00");
         private String action = ActionRules.CONFIGURE;
-        private String updatedBy = SYSTEM_CONFIGURE;
+        private String updatedBy = SYSTEM_USER;
         private String state = ActionRules.STATE_UNASSIGNED;
         private String assignee;
         private String terminationReason;

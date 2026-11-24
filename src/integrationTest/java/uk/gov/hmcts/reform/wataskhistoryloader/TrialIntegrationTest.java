@@ -85,6 +85,7 @@ class TrialIntegrationTest {
         properties.getApply().setEnabled(false);
         properties.getApply().setSkipReplicationCheck(false);
         properties.getApply().setRebuildMode(LoaderProperties.RebuildMode.REPLACE);
+        properties.getApply().setMaxTasks(0);
 
         // The replica numbers its history far ahead of an empty local replica, as the real one does.
         replica.queryForObject("select setval('cft_task_db.task_history_update_id_seq', 1000)", Long.class);
@@ -135,6 +136,28 @@ class TrialIntegrationTest {
             .allMatch(id -> id > Collections.max(onReplica));
         // A task the plan does not touch is not copied.
         assertThat(rows(local, "tasks", "task-before-gap")).isEmpty();
+    }
+
+    @Test
+    void numbersTheRowsTheTrialWritesApartFromEveryRowTheReplicaHas() {
+        // The replica numbers this task's history right after task-old's, and the trial reaches it later.
+        LocalDateTime created = at("08:15:00");
+        replicated(Change.of("task-x", created, "UNASSIGNED", null, "Configure", SYSTEM_USER, at("08:15:10")));
+        lost(Change.of("task-x", created, "ASSIGNED", ALICE, "Claim", ALICE, at("09:45:00.020")));
+        telemetry("CLAIM", "task-x", at("09:45:00"), ALICE);
+        snapshotStep.run();
+        planStep.run();
+
+        properties.getApply().setMaxTasks(2);
+        applyStep.run();
+        properties.getApply().setMaxTasks(0);
+        applyStep.run();
+
+        assertThat(historyIds(local, "task-x")).containsAll(historyIds(replica, "task-x"));
+        assertThat(actions(local, "task-x")).containsExactly("Configure", "Claim");
+        // The local replica's own numbers start where the replica's will not reach.
+        List<Long> written = work.queryForList("select update_id::bigint from " + SCHEMA + ".applied_row", Long.class);
+        assertThat(written).isNotEmpty().allMatch(id -> id > 1_000_000_000L);
     }
 
     @Test

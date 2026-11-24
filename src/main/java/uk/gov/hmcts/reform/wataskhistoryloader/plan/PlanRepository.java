@@ -86,9 +86,9 @@ public class PlanRepository {
      * gap are hidden, and a task whose history starts inside the gap is treated as one the replica never saw.
      */
     public Map<String, TaskEvidence> loadEvidence(List<String> taskIds, PlanSettings settings, PlanMode mode) {
-        Map<String, TaskSnapshot> snapshots = snapshots(taskIds);
-        Map<String, List<HistoryRow>> history = existingRows(taskIds, settings);
-        Map<String, List<TelemetryEvent>> telemetry = telemetry(taskIds, settings);
+        Map<String, TaskSnapshot> snapshots = snapshots(taskIds); // Get the snapshot from primary_task
+        Map<String, List<HistoryRow>> history = existingRows(taskIds, settings); // Get the exiting rows from the task_history table in replica
+        Map<String, List<TelemetryEvent>> telemetry = telemetry(taskIds, settings); // Grab the appinsights data
         Map<String, LocalDateTime> replicaRows = mode == PlanMode.RESTORE ? replicaTaskRows(taskIds) : Map.of();
 
         Map<String, TaskEvidence> evidence = new HashMap<>();

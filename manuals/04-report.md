@@ -150,7 +150,7 @@ usually means EXTRACT did not finish.
 | `reconfiguration-without-open-task` | A reconfiguration on a task that is closed or not created yet |
 | `no-room-for-complete-row` | No free moment before the `Terminate` row to place the `Complete` row |
 | `completer-unknown` | The terminated task has no assignee, so who completed it is unknown |
-| `system-user-unknown` | Calibration found no user id for this system action |
+| `system-user-unknown` | Calibration found no `Configure` row before the gap, so Task Management's system user id is unknown |
 
 The reasons a whole task could not be planned are listed in
 [PLAN](03-plan.md#what-a-task-can-end-up-as).

@@ -102,7 +102,7 @@ Rebuilt 51877 task rows from replica history as they stood at 2026-11-03T00:00
 REQUESTS [2026-10-26T00:00, 2026-10-26T01:00) loaded: 1520 rows, 0 skipped
 ...
 Telemetry extract finished: 498210 events stored, 384 slices loaded, 0 slices skipped as already loaded
-Calibrated on the PT168H before the gap: system users {...}
+Calibrated on the PT168H before the gap: system user ...
 Planned 61204 history rows. Tasks by outcome: {PLANNED=40112, NOTHING_TO_DO=11640, UNRESOLVED=125}
 == Rebuilt rows against real rows, by action (recovered = real rows that were rebuilt, correct = rebuilt rows that have a real counterpart) ==
 {update_action=ALL, real_rows=70530, rebuilt_rows=61204, matched_rows=59880, recovered_percent=84.9, correct_percent=97.8, ...}

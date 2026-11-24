@@ -71,12 +71,6 @@ public class TelemetryExtractStep implements LoaderStep {
                 "As-of time " + to + " is not after gap-start " + from
                     + "; run SNAPSHOT first or correct the settings");
         }
-        Duration ingestionDelay = insightsProperties.getIngestionDelay();
-        if (to.isAfter(LocalDateTime.now(clock).minus(ingestionDelay))) {
-            throw new IllegalStateException(
-                "App Insights can take up to " + ingestionDelay + " to show new records, and the window ends at "
-                    + to + " UTC. Run EXTRACT again after " + to.plus(ingestionDelay) + " UTC.");
-        }
 
         Duration chunk = insightsProperties.getChunk();
         if (chunk.isZero() || chunk.isNegative()) {

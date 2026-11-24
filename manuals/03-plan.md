@@ -52,7 +52,7 @@ It is written to `plan_issue` with a reason and left out.
 
 ```mermaid
 flowchart TD
-    A["Read gap-start, gap-end and the as-of time"] --> B["Calibrate: learn Task Management's own user ids<br/>from the replica's history of the 7 days before the gap"]
+    A["Read gap-start, gap-end and the as-of time"] --> B["Calibrate: learn Task Management's system user id<br/>from the replica's Configure rows of the 7 days before the gap"]
     B --> C["Delete the previous plan"]
     C --> D["Take the next 2000 tasks from the snapshot"]
     D --> E["Gather the evidence for each task"]
@@ -125,7 +125,7 @@ Reasons you can find in `task_plan.detail`:
 | `history-without-task-row` | The replica has history for the task but no task row. Should not happen, a person must look |
 | `missing-on-replica-but-created-after-gap` | The task was created after replication resumed and is still missing. That is not caused by the gap |
 | `changed-too-recently` | See `DEFERRED` above |
-| `system-user-unknown` | Calibration found no user id for a system action |
+| `system-user-unknown` | Calibration found no `Configure` row before the gap, so Task Management's system user id is unknown |
 | `auto-assignee-unknown` | An auto-assigned task was reassigned before any exact row, so its first assignee is not recorded anywhere |
 | `changed-since-snapshot` | Set by APPLY: the primary changed the task after the snapshot |
 
@@ -170,7 +170,7 @@ The numbers are examples.
 
 ```text
 Running PLAN in work schema task_history_restore
-Calibrated on the PT168H before the gap: system users {Configure=..., AutoAssign=..., AddWarning=..., MarkForReconfigure=...}
+Calibrated on the PT168H before the gap: system user ...
 Planned 9321 history rows. Tasks by outcome: {PLANNED=4210, NOTHING_TO_DO=43790, UNRESOLVED=95, DEFERRED=118}
 Finished PLAN
 ```

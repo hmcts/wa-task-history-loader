@@ -97,7 +97,7 @@ public class LoaderProperties {
     @Data
     public static class Calibration {
         /**
-         * Length of the intact period before the gap that Task Management's own user ids are learnt from.
+         * Length of the intact period before the gap that Task Management's system user id is learnt from.
          */
         private Duration lookback = Duration.ofDays(7);
     }

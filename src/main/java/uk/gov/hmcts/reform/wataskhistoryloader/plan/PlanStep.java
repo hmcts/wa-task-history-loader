@@ -55,6 +55,8 @@ public class PlanStep implements LoaderStep {
 
     public void plan(PlanMode mode) {
         PlanSettings settings = settingsFactory.create();
+
+        //grab all records from the replica with configuration event gap start - 7 days
         Calibration calibration = calibrate(settings);
         HistoryPlanner planner = new HistoryPlanner(settings, calibration);
 
@@ -68,7 +70,8 @@ public class PlanStep implements LoaderStep {
         List<String> taskIds = planRepository.nextTaskIds(lastTaskId, properties.getPlanning().getBatchSize());
 
         while (!taskIds.isEmpty()) {
-            Map<String, TaskEvidence> evidence = planRepository.loadEvidence(taskIds, settings, mode);
+            //Gathers everything known about the given tasks.
+            Map<String, TaskEvidence> evidence = planRepository.loadEvidence(taskIds, settings, mode); //Load the evidence in the map
             List<TaskPlan> plans = taskIds.stream().map(evidence::get).map(planner::plan).toList();
             workTransaction.executeWithoutResult(status -> planRepository.save(plans));
 
@@ -82,13 +85,15 @@ public class PlanStep implements LoaderStep {
         log.info("Planned {} history rows. Tasks by outcome: {}", rows, tasksByStatus);
     }
 
+    // Find system user in task management
     private Calibration calibrate(PlanSettings settings) {
         Duration lookback = properties.getCalibration().getLookback();
 
         Calibration calibration = calibrationRepository.calibrate(
             settings.gapStart().minus(lookback), settings.gapStart());
 
-        log.info("Calibrated on the {} before the gap: system users {}", lookback, calibration.systemUsers());
+        log.info("Calibrated on the {} before the gap: system user {}", lookback,
+                 calibration.systemUser().orElse("unknown"));
 
         return calibration;
     }
