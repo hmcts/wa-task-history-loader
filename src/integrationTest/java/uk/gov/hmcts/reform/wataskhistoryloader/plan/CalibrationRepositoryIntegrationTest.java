@@ -4,7 +4,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.Calibration;
 import uk.gov.hmcts.reform.wataskhistoryloader.support.ReplicaDatabase;
 
 import java.sql.Timestamp;
@@ -38,9 +37,7 @@ class CalibrationRepositoryIntegrationTest {
         history("t3", "Configure", "configure-main", INSIDE.plusMinutes(2));
         history("t4", "Configure", "configure-minority", INSIDE.plusMinutes(3));
 
-        Calibration calibration = repository.calibrate(FROM, TO);
-
-        assertThat(calibration.systemUser()).contains("configure-main");
+        assertThat(repository.findSystemUser(FROM, TO)).contains("configure-main");
     }
 
     @Test
@@ -54,9 +51,7 @@ class CalibrationRepositoryIntegrationTest {
             history("anon-" + i, "Configure", null, INSIDE);
         }
 
-        Calibration calibration = repository.calibrate(FROM, TO);
-
-        assertThat(calibration.systemUser()).contains("inside-user");
+        assertThat(repository.findSystemUser(FROM, TO)).contains("inside-user");
     }
 
     @Test
@@ -65,9 +60,7 @@ class CalibrationRepositoryIntegrationTest {
         history("at-end-1", "Configure", "end-user", TO);
         history("at-end-2", "Configure", "end-user", TO);
 
-        Calibration calibration = repository.calibrate(FROM, TO);
-
-        assertThat(calibration.systemUser()).contains("start-user");
+        assertThat(repository.findSystemUser(FROM, TO)).contains("start-user");
     }
 
     @Test
@@ -75,9 +68,7 @@ class CalibrationRepositoryIntegrationTest {
         history("outside", "Configure", "someone", FROM.minusDays(1));
         history("warning", "AddWarning", "someone", INSIDE);
 
-        Calibration calibration = repository.calibrate(FROM, TO);
-
-        assertThat(calibration.systemUser()).isEmpty();
+        assertThat(repository.findSystemUser(FROM, TO)).isEmpty();
     }
 
     private void history(String taskId, String action, String user, LocalDateTime updated) {

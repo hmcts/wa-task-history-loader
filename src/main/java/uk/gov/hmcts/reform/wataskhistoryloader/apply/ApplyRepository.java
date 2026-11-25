@@ -37,7 +37,7 @@ class ApplyRepository {
      * copied from the replica takes the primary's whole row, and one that follows a warning its notes.
      */
     private static final String PLANNED_TASKS = """
-        select t.task_id, t.on_replica, t.sync_task_row, s.data as task_row,
+        select t.task_id, t.on_replica, s.data as task_row,
                (s.data ->> 'last_updated_timestamp')::timestamp as snapshot_time,
                r.history_rows, r.history_row_count, r.snapshot_rows, r.snapshot_row_count
         from task_plan t
@@ -119,10 +119,14 @@ class ApplyRepository {
         return Boolean.TRUE.equals(workJdbc.queryForObject(HOLDS_APPLIED_WORK, Map.of(), Boolean.class));
     }
 
+    /**
+     * Whether applying the plan can copy a task row to the replica. Only a plan that holds the primary's
+     * current row leads to one.
+     */
     boolean hasPlannedTaskRowCopies() {
-        return Boolean.TRUE.equals(workJdbc.queryForObject(
-            "select exists (select 1 from task_plan where status = 'PLANNED' and sync_task_row)",
-            Map.of(), Boolean.class));
+        return Boolean.TRUE.equals(workJdbc.queryForObject("""
+            select exists (select 1 from task_plan t join planned_row p on p.task_id = t.task_id
+                           where t.status = 'PLANNED' and p.snapshot_row)""", Map.of(), Boolean.class));
     }
 
     List<PlannedTask> nextPlanned(String afterTaskId, int limit) {
@@ -200,7 +204,7 @@ class ApplyRepository {
 
     private static PlannedTask plannedTask(ResultSet row, int index) throws SQLException {
         return new PlannedTask(
-            row.getString("task_id"), row.getBoolean("on_replica"), row.getBoolean("sync_task_row"),
+            row.getString("task_id"), row.getBoolean("on_replica"),
             row.getObject("snapshot_time", LocalDateTime.class), row.getString("task_row"),
             new HistoryRows(row.getString("history_rows"), row.getInt("history_row_count")),
             new HistoryRows(row.getString("snapshot_rows"), row.getInt("snapshot_row_count")));

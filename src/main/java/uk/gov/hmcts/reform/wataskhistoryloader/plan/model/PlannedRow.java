@@ -9,7 +9,8 @@ import java.time.LocalDateTime;
  * @param baseUpdateId  the real history row used as template when {@code template} is BASE
  * @param snapshotNotes take notes and has_warnings from the primary row even when the template is BASE
  * @param snapshotRow   this row is the primary's current row itself
- * @param rule          short name of the rule that produced the row, for the report
+ * @param rule          short name of the rule that produced the row, for the report; it also says which
+ *                      evidence the row rests on
  */
 public record PlannedRow(String taskId,
                          LocalDateTime updated,
@@ -25,7 +26,6 @@ public record PlannedRow(String taskId,
                          Long baseUpdateId,
                          boolean snapshotNotes,
                          boolean snapshotRow,
-                         RowSource source,
                          Confidence confidence,
                          String rule) {
 
@@ -35,11 +35,6 @@ public record PlannedRow(String taskId,
         BASE,
         /** The task's current primary row. */
         SNAPSHOT
-    }
-
-    /** The evidence a row rests on. */
-    public enum RowSource {
-        PRIMARY, APP_INSIGHTS, RULE
     }
 
     /** How close to the lost row the rebuilt row is expected to be. */

@@ -28,10 +28,10 @@ public class ReportStep implements LoaderStep {
     public void run() {
         print("App Insights records loaded (stored is what App Insights kept of the estimated real number)",
               reportRepository.telemetryCoverage());
-        print("Tasks by plan outcome", reportRepository.tasksByOutcome());
+        print("Tasks by plan outcome (detail says why a task was left out)", reportRepository.tasksByOutcome());
         print("History rows to insert, by action and how they were established",
               reportRepository.rowsByActionAndConfidence());
-        print("Evidence left out, and tasks that could not be planned", reportRepository.issues());
+        print("Evidence left out", reportRepository.issues());
         print("Applied so far", reportRepository.applied());
     }
 

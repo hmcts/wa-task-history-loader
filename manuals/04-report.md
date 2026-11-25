@@ -82,31 +82,34 @@ usually means EXTRACT did not finish.
 ### 2. Tasks by plan outcome
 
 ```text
-== Tasks by plan outcome ==
-{status=NOTHING_TO_DO, on_replica=true, copy_task_row=false, tasks=43790, rows=0}
-{status=PLANNED, on_replica=false, copy_task_row=true, tasks=1630, rows=4102}
-{status=PLANNED, on_replica=true, copy_task_row=true, tasks=2580, rows=5219}
-{status=UNRESOLVED, on_replica=false, copy_task_row=false, tasks=95, rows=0}
+== Tasks by plan outcome (detail says why a task was left out) ==
+{status=NOTHING_TO_DO, on_replica=true, detail=null, tasks=43790, rows=0}
+{status=PLANNED, on_replica=false, detail=null, tasks=1630, rows=4102}
+{status=PLANNED, on_replica=true, detail=null, tasks=2580, rows=5219}
+{status=UNRESOLVED, on_replica=false, detail=auto-assignee-unknown, tasks=95, rows=0}
 ```
 
 | Column | Meaning |
 |---|---|
 | `status` | The outcome, see [What a task can end up as](03-plan.md#what-a-task-can-end-up-as) |
 | `on_replica` | `true`: the replica has the task. `false`: the replica never received it |
-| `copy_task_row` | `true`: APPLY will also copy the task's row from the primary to the replica |
+| `detail` | Why a task is `UNRESOLVED` or `DEFERRED`, see [the reasons](03-plan.md#what-a-task-can-end-up-as). `null` for the other outcomes |
 | `tasks`, `rows` | How many tasks, and how many history rows are planned for them |
 
 **Look for:** `DEFERRED` tasks appear only after APPLY: the primary changed them after the snapshot, so
 another SNAPSHOT, EXTRACT, PLAN, APPLY round is needed.
 `UNRESOLVED` tasks are left alone by APPLY.
 
+A task with `on_replica=false` gets its row created on the replica by APPLY. For a task the replica has,
+APPLY decides when it runs whether the row there is behind and must be brought up to date.
+
 ### 3. History rows to insert, by action and how they were established
 
 ```text
 == History rows to insert, by action and how they were established ==
-{update_action=Claim, confidence=OBSERVED, source=APP_INSIGHTS, rule=claim-request, rows=2103}
-{update_action=Complete, confidence=INFERRED, source=RULE, rule=complete-before-terminate, rows=311}
-{update_action=Terminate, confidence=EXACT, source=PRIMARY, rule=primary-current-row, rows=1870}
+{update_action=Claim, confidence=OBSERVED, rule=claim-request, rows=2103}
+{update_action=Complete, confidence=INFERRED, rule=complete-before-terminate, rows=311}
+{update_action=Terminate, confidence=EXACT, rule=primary-current-row, rows=1870}
 ```
 
 | `confidence` | Meaning |
@@ -132,10 +135,10 @@ another SNAPSHOT, EXTRACT, PLAN, APPLY round is needed.
 
 **Look for:** the share of `INFERRED` rows. These are the estimates.
 
-### 4. Evidence left out, and tasks that could not be planned
+### 4. Evidence left out
 
 ```text
-== Evidence left out, and tasks that could not be planned ==
+== Evidence left out ==
 {issue=event-after-task-closed, event_kind=CLAIM, occurrences=412, tasks=398}
 {issue=assign-without-user, event_kind=ASSIGN, occurrences=57, tasks=55}
 ```
@@ -150,10 +153,9 @@ another SNAPSHOT, EXTRACT, PLAN, APPLY round is needed.
 | `reconfiguration-without-open-task` | A reconfiguration on a task that is closed or not created yet |
 | `no-room-for-complete-row` | No free moment before the `Terminate` row to place the `Complete` row |
 | `completer-unknown` | The terminated task has no assignee, so who completed it is unknown |
-| `system-user-unknown` | Calibration found no `Configure` row before the gap, so Task Management's system user id is unknown |
 
-The reasons a whole task could not be planned are listed in
-[PLAN](03-plan.md#what-a-task-can-end-up-as).
+Why a whole task could not be planned is not in this table. It is the `detail` in table 2, and the
+reasons are listed in [PLAN](03-plan.md#what-a-task-can-end-up-as).
 
 ### 5. Applied so far
 

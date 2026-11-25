@@ -1,12 +1,10 @@
 package uk.gov.hmcts.reform.wataskhistoryloader.plan;
 
-import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.Calibration;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.HistoryRow;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanIssue;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanSettings;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlannedRow;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlannedRow.Confidence;
-import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlannedRow.RowSource;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlannedRow.Template;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.TaskEvidence;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.TaskPlan;
@@ -28,7 +26,8 @@ import static uk.gov.hmcts.reform.wataskhistoryloader.plan.ActionRules.STATE_UNA
 
 /**
  * Walks one task's steps in time order, keeping track of the task's state the way Task Management would
- * have, and writes down a history row for each step that is not a row already.
+ * have, and writes down a history row for each step that is not a row already. For a task the replica has,
+ * the first step is its last real row before the gap, so the walk starts from the state that row left.
  *
  * <p>Evidence that does not fit (a request with no user, an event on a closed task) is recorded as an issue
  * and left out. Nothing is guessed to make it fit.
@@ -45,7 +44,7 @@ final class TaskWalk {
     private final Scope scope;
     private final List<Step> steps;
     private final PlanSettings settings;
-    private final Calibration calibration;
+    private final String systemUser;
 
     private final List<PlannedRow> rows = new ArrayList<>();
     private final List<PlanIssue> issues = new ArrayList<>();
@@ -65,17 +64,13 @@ final class TaskWalk {
     // The latest real row walked so far: the best source for the columns an event does not change.
     private HistoryRow latestRealRow;
 
-    TaskWalk(TaskEvidence evidence, Scope scope, List<Step> steps, PlanSettings settings, Calibration calibration) {
+    TaskWalk(TaskEvidence evidence, Scope scope, List<Step> steps, PlanSettings settings, String systemUser) {
         this.evidence = evidence;
         this.snapshot = evidence.snapshot();
         this.scope = scope;
         this.steps = steps;
         this.settings = settings;
-        this.calibration = calibration;
-        if (scope.base() != null) {
-            follow(scope.base());
-            previousTime = scope.base().updated();
-        }
+        this.systemUser = systemUser;
     }
 
     TaskPlan run() {
@@ -91,30 +86,22 @@ final class TaskWalk {
                 case Step.Creation creation -> create(index, creation);
                 case Step.Observed observed -> observe(index, observed.event());
                 case Step.LastReconfiguration last -> reconfigure(
-                    last.time(), RowSource.PRIMARY, Confidence.EXACT, "primary-last-reconfiguration-time");
+                    last.time(), Confidence.EXACT, "primary-last-reconfiguration-time");
                 case Step.Snapshot ignored -> writeSnapshot();
             }
             previousTime = step.time();
         }
 
         if (unresolved != null) {
-            issues.add(new PlanIssue(snapshot.taskId(), unresolved, null, null));
-            return new TaskPlan(snapshot.taskId(), evidence.onReplica(), TaskPlan.Status.UNRESOLVED, false,
-                                List.of(), issues, unresolved);
+            return TaskPlan.unresolved(snapshot.taskId(), evidence.onReplica(), issues, unresolved);
         }
-        boolean nothingToDo = rows.isEmpty() && !scope.syncTaskRow();
         return new TaskPlan(snapshot.taskId(), evidence.onReplica(),
-                            nothingToDo ? TaskPlan.Status.NOTHING_TO_DO : TaskPlan.Status.PLANNED,
-                            scope.syncTaskRow(), rows, issues, null);
+                            rows.isEmpty() ? TaskPlan.Status.NOTHING_TO_DO : TaskPlan.Status.PLANNED,
+                            rows, issues, null);
     }
 
     private void create(int index, Step.Creation creation) {
         String action = snapshot.autoAssigned() ? ActionRules.AUTO_ASSIGN : ActionRules.CONFIGURE;
-        Optional<String> user = calibration.systemUser();
-        if (user.isEmpty()) {
-            unresolved = "system-user-unknown";
-            return;
-        }
         if (snapshot.autoAssigned()) {
             Optional<String> firstAssignee = assigneeBeforeNextChange(index);
             if (firstAssignee.isEmpty()) {
@@ -128,14 +115,13 @@ final class TaskWalk {
             state = STATE_UNASSIGNED;
             assignee = null;
         }
-        RowSource source = creation.observed() ? RowSource.APP_INSIGHTS : RowSource.RULE;
         Confidence confidence = creation.observed() ? Confidence.OBSERVED : Confidence.INFERRED;
         String rule = creation.observed() ? "initiation-request" : "task-created-time";
-        add(creation.time(), action, user.get(), source, confidence, rule);
+        add(creation.time(), action, systemUser, confidence, rule);
         if (settings.duplicateCreationRow()) {
             // Task Management updates a new task once more without changing its action, so a first row
             // normally appears twice. Reports count rows, so the pair is kept.
-            add(creation.time(), action, user.get(), source, confidence, rule);
+            add(creation.time(), action, systemUser, confidence, rule);
         }
     }
 
@@ -162,8 +148,7 @@ final class TaskWalk {
             case CANCEL -> cancel(index, event);
             case WARNING -> warn(event);
             case MARK_RECONFIGURE -> markForReconfigure(event);
-            case RECONFIGURE -> reconfigure(event.eventTime(), RowSource.APP_INSIGHTS, Confidence.OBSERVED,
-                                            "reconfigure-log-line");
+            case RECONFIGURE -> reconfigure(event.eventTime(), Confidence.OBSERVED, "reconfigure-log-line");
             case INITIATION -> throw new IllegalStateException("Initiation requests only time the first row");
         }
     }
@@ -253,36 +238,24 @@ final class TaskWalk {
     }
 
     private void warn(TelemetryEvent event) {
-        Optional<String> user = calibration.systemUser();
-        if (user.isEmpty()) {
-            issue("system-user-unknown", TelemetryKind.WARNING, event.eventTime());
-            return;
-        }
         warned = true;
-        add(event, ActionRules.ADD_WARNING, user.get(), Confidence.OBSERVED, "notes-request");
+        add(event, ActionRules.ADD_WARNING, systemUser, Confidence.OBSERVED, "notes-request");
     }
 
     private void markForReconfigure(TelemetryEvent event) {
-        Optional<String> user = calibration.systemUser();
-        if (user.isEmpty()) {
-            issue("system-user-unknown", TelemetryKind.MARK_RECONFIGURE, event.eventTime());
-            return;
-        }
         reconfigureRequestTime = event.eventTime();
-        add(event, ActionRules.MARK_FOR_RECONFIGURE, user.get(), Confidence.OBSERVED, "mark-log-line");
+        add(event, ActionRules.MARK_FOR_RECONFIGURE, systemUser, Confidence.OBSERVED, "mark-log-line");
     }
 
-    private void reconfigure(LocalDateTime time, RowSource source, Confidence confidence, String rule) {
-        Optional<String> user = calibration.systemUser();
-        if (state == null || ActionRules.isClosed(state) || user.isEmpty()) {
-            issue(user.isEmpty() ? "system-user-unknown" : "reconfiguration-without-open-task",
-                  TelemetryKind.RECONFIGURE, time);
+    private void reconfigure(LocalDateTime time, Confidence confidence, String rule) {
+        if (state == null || ActionRules.isClosed(state)) {
+            issue("reconfiguration-without-open-task", TelemetryKind.RECONFIGURE, time);
             return;
         }
         reconfigured = true;
         lastReconfigurationTime = time;
         reconfigureRequestTime = null;
-        add(time, ActionRules.CONFIGURE, user.get(), source, confidence, rule);
+        add(time, ActionRules.CONFIGURE, systemUser, confidence, rule);
     }
 
     private void writeSnapshot() {
@@ -306,7 +279,7 @@ final class TaskWalk {
         return new PlannedRow(snapshot.taskId(), snapshot.lastUpdated(), snapshot.lastUpdatedAction(),
                               snapshot.lastUpdatedUser(), state, assignee, terminationReason, terminationProcess,
                               lastReconfigurationTime, reconfigureRequestTime, Template.SNAPSHOT, null, true,
-                              isSnapshotRow, RowSource.PRIMARY, Confidence.EXACT, rule);
+                              isSnapshotRow, Confidence.EXACT, rule);
     }
 
     /**
@@ -343,8 +316,7 @@ final class TaskWalk {
         if (process != null && process.endsWith(COMPLETION_PROCESS)) {
             terminationProcess = process;
         }
-        add(time, ActionRules.COMPLETE, terminatedAssignee, RowSource.RULE, Confidence.INFERRED,
-            "complete-before-terminate");
+        add(time, ActionRules.COMPLETE, terminatedAssignee, Confidence.INFERRED, "complete-before-terminate");
     }
 
     /**
@@ -427,17 +399,16 @@ final class TaskWalk {
     }
 
     private void add(TelemetryEvent event, String action, String user, Confidence confidence, String rule) {
-        add(event.eventTime(), action, user, RowSource.APP_INSIGHTS, confidence, rule);
+        add(event.eventTime(), action, user, confidence, rule);
     }
 
-    private void add(LocalDateTime time, String action, String user, RowSource source, Confidence confidence,
-                     String rule) {
+    private void add(LocalDateTime time, String action, String user, Confidence confidence, String rule) {
         boolean fromBase = latestRealRow != null && !reconfigured;
         rows.add(new PlannedRow(snapshot.taskId(), time, action, user, state, assignee, terminationReason,
                                 terminationProcess, lastReconfigurationTime, reconfigureRequestTime,
                                 fromBase ? Template.BASE : Template.SNAPSHOT,
                                 fromBase ? latestRealRow.updateId() : null,
-                                warned, false, source, confidence, rule));
+                                warned, false, confidence, rule));
     }
 
     private void issue(String issue, TelemetryKind kind, LocalDateTime time) {

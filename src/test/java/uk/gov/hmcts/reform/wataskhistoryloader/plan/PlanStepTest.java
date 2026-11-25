@@ -11,7 +11,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
-import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.Calibration;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanSettings;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.TaskEvidence;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.TaskPlan;
@@ -21,6 +20,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -36,14 +36,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.GAP_END;
 import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.GAP_START;
-import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.calibration;
+import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.SYSTEM_USER;
 import static uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanFixtures.settings;
 
 @ExtendWith(MockitoExtension.class)
 class PlanStepTest {
 
     private static final PlanSettings SETTINGS = settings().build();
-    private static final Calibration CALIBRATION = calibration().build();
 
     @Mock
     private PlanSettingsFactory settingsFactory;
@@ -69,7 +68,7 @@ class PlanStepTest {
 
     private void settingsAndCalibrationAreAvailable() {
         when(settingsFactory.create()).thenReturn(SETTINGS);
-        when(calibrationRepository.calibrate(any(), any())).thenReturn(CALIBRATION);
+        when(calibrationRepository.findSystemUser(any(), any())).thenReturn(Optional.of(SYSTEM_USER));
     }
 
     @Test
@@ -156,7 +155,7 @@ class PlanStepTest {
 
         step.run();
 
-        verify(calibrationRepository).calibrate(GAP_START.minusDays(7), GAP_START);
+        verify(calibrationRepository).findSystemUser(GAP_START.minusDays(7), GAP_START);
     }
 
     @Test
@@ -167,7 +166,7 @@ class PlanStepTest {
 
         step.run();
 
-        verify(calibrationRepository).calibrate(GAP_START.minusHours(36), GAP_START);
+        verify(calibrationRepository).findSystemUser(GAP_START.minusHours(36), GAP_START);
     }
 
     @Test
@@ -179,7 +178,20 @@ class PlanStepTest {
             .hasMessage("Set history-loader.gap-start");
 
         verifyNoInteractions(planRepository);
-        verify(calibrationRepository, never()).calibrate(any(), any());
+        verify(calibrationRepository, never()).findSystemUser(any(), any());
+    }
+
+    @Test
+    void stopsAndKeepsTheOldPlanWhenTheSystemUserCannotBeFound() {
+        when(settingsFactory.create()).thenReturn(SETTINGS);
+        when(calibrationRepository.findSystemUser(any(), any())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> step.run())
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("The replica has no Configure row in the PT168H before the gap")
+            .hasMessageContaining("history-loader.calibration.lookback");
+
+        verifyNoInteractions(planRepository);
     }
 
     private void stubEvidence(List<String> taskIds) {
@@ -196,6 +208,6 @@ class PlanStepTest {
     private static TaskEvidence createdAfterTheGap(String taskId) {
         TaskSnapshot snapshot = new TaskSnapshot(taskId, GAP_END.plusHours(1), "UNASSIGNED", null, false, null,
                                                  null, GAP_END.plusHours(2), "system", "Configure", null, null);
-        return new TaskEvidence(snapshot, false, null, List.of(), List.of());
+        return new TaskEvidence(snapshot, false, List.of(), List.of());
     }
 }

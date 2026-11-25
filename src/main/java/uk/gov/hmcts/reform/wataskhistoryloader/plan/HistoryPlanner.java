@@ -1,7 +1,5 @@
 package uk.gov.hmcts.reform.wataskhistoryloader.plan;
 
-import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.Calibration;
-import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanIssue;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanSettings;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.TaskEvidence;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.TaskPlan;
@@ -19,24 +17,26 @@ import java.util.List;
 public class HistoryPlanner {
 
     private final PlanSettings settings;
-    private final Calibration calibration;
+    private final String systemUser;
 
-    public HistoryPlanner(PlanSettings settings, Calibration calibration) {
+    /**
+     * Creates a planner for one run.
+     *
+     * @param systemUser the user id Task Management writes on the rows it makes itself (Configure, AutoAssign,
+     *                   AddWarning, MarkForReconfigure)
+     */
+    public HistoryPlanner(PlanSettings settings, String systemUser) {
         this.settings = settings;
-        this.calibration = calibration;
+        this.systemUser = systemUser;
     }
 
     public TaskPlan plan(TaskEvidence evidence) {
         Scope scope = Scope.of(evidence, settings);
         if (scope.isRefused()) {
-
-            String taskId = evidence.snapshot().taskId();
-
-            return new TaskPlan(taskId, evidence.onReplica(), scope.refusal(), false, List.of(),
-                                List.of(new PlanIssue(taskId, scope.refusalReason(), null, null)),
-                                scope.refusalReason());
+            return TaskPlan.unresolved(evidence.snapshot().taskId(), evidence.onReplica(), List.of(),
+                                       scope.refusalReason());
         }
         List<Step> steps = new Timeline(evidence, scope, settings).steps();
-        return new TaskWalk(evidence, scope, steps, settings, calibration).run();
+        return new TaskWalk(evidence, scope, steps, settings, systemUser).run();
     }
 }

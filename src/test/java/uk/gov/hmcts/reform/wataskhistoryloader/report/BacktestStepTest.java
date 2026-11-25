@@ -68,6 +68,7 @@ class BacktestStepTest {
         order.verify(planStep).plan(PlanMode.BACKTEST);
         order.verify(reportRepository).compareWithRealHistory(SETTINGS);
         order.verify(reportRepository).backtestResult();
+        order.verify(reportRepository).tasksByOutcome();
         order.verify(reportRepository).issues();
         verifyNoMoreInteractions(snapshotStep, extractStep, planStep, reportRepository);
     }

@@ -1,6 +1,5 @@
 package uk.gov.hmcts.reform.wataskhistoryloader.plan;
 
-import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.Calibration;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.HistoryRow;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanSettings;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlannedRow;
@@ -38,10 +37,6 @@ public final class PlanFixtures {
 
     public static SettingsBuilder settings() {
         return new SettingsBuilder();
-    }
-
-    public static CalibrationBuilder calibration() {
-        return new CalibrationBuilder();
     }
 
     /** A task created on 5 November and last changed (a warning) on 8 November: all inside the gap. */
@@ -126,25 +121,6 @@ public final class PlanFixtures {
         public PlanSettings build() {
             return new PlanSettings(GAP_START, GAP_END, AS_OF, matchTolerance,
                                     duplicateCreationRow, includeWarnings, includeReconfiguration);
-        }
-    }
-
-    /** Calibration that found Task Management's system user. */
-    public static final class CalibrationBuilder {
-        private String systemUser = SYSTEM_USER;
-
-        public CalibrationBuilder systemUser(String user) {
-            systemUser = user;
-            return this;
-        }
-
-        public CalibrationBuilder withoutSystemUser() {
-            systemUser = null;
-            return this;
-        }
-
-        public Calibration build() {
-            return new Calibration(systemUser);
         }
     }
 
@@ -343,7 +319,6 @@ public final class PlanFixtures {
     public static final class EvidenceBuilder {
         private final TaskSnapshot snapshot;
         private boolean onReplica;
-        private LocalDateTime replicaRowUpdated;
         private final List<HistoryRow> existingRows = new ArrayList<>();
         private final List<TelemetryEvent> events = new ArrayList<>();
 
@@ -351,21 +326,10 @@ public final class PlanFixtures {
             this.snapshot = snapshot;
         }
 
-        /** The task has a tasks row on the replica that is as new as the primary's. */
+        /** The task has a tasks row on the replica. */
         public EvidenceBuilder onReplica() {
             this.onReplica = true;
-            this.replicaRowUpdated = snapshot.lastUpdated();
             return this;
-        }
-
-        public EvidenceBuilder onReplica(LocalDateTime replicaRowUpdated) {
-            this.onReplica = true;
-            this.replicaRowUpdated = replicaRowUpdated;
-            return this;
-        }
-
-        public EvidenceBuilder onReplica(String replicaRowUpdated) {
-            return onReplica(ts(replicaRowUpdated));
         }
 
         public EvidenceBuilder rows(HistoryRow... rows) {
@@ -384,8 +348,7 @@ public final class PlanFixtures {
         }
 
         public TaskEvidence build() {
-            return new TaskEvidence(snapshot, onReplica, replicaRowUpdated, List.copyOf(existingRows),
-                                    List.copyOf(events));
+            return new TaskEvidence(snapshot, onReplica, List.copyOf(existingRows), List.copyOf(events));
         }
     }
 
@@ -404,7 +367,6 @@ public final class PlanFixtures {
         private Long baseUpdateId;
         private boolean snapshotNotes;
         private boolean snapshotRow;
-        private PlannedRow.RowSource source = PlannedRow.RowSource.APP_INSIGHTS;
         private PlannedRow.Confidence confidence = PlannedRow.Confidence.OBSERVED;
         private String rule;
 
@@ -486,25 +448,16 @@ public final class PlanFixtures {
         }
 
         public PlannedRowBuilder exact() {
-            this.source = PlannedRow.RowSource.PRIMARY;
             this.confidence = PlannedRow.Confidence.EXACT;
             return this;
         }
 
         public PlannedRowBuilder observed() {
-            this.source = PlannedRow.RowSource.APP_INSIGHTS;
             this.confidence = PlannedRow.Confidence.OBSERVED;
             return this;
         }
 
         public PlannedRowBuilder inferred() {
-            this.source = PlannedRow.RowSource.RULE;
-            this.confidence = PlannedRow.Confidence.INFERRED;
-            return this;
-        }
-
-        public PlannedRowBuilder inferredFromApplicationInsights() {
-            this.source = PlannedRow.RowSource.APP_INSIGHTS;
             this.confidence = PlannedRow.Confidence.INFERRED;
             return this;
         }
@@ -517,7 +470,7 @@ public final class PlanFixtures {
         public PlannedRow build() {
             return new PlannedRow(TASK_ID, updated, action, updatedBy, state, assignee, terminationReason,
                                   terminationProcess, lastReconfigurationTime, reconfigureRequestTime, template,
-                                  baseUpdateId, snapshotNotes, snapshotRow, source, confidence, rule);
+                                  baseUpdateId, snapshotNotes, snapshotRow, confidence, rule);
         }
     }
 }

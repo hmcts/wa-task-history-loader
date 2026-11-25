@@ -108,7 +108,10 @@ Planned 61204 history rows. Tasks by outcome: {PLANNED=40112, NOTHING_TO_DO=1164
 {update_action=ALL, real_rows=70530, rebuilt_rows=61204, matched_rows=59880, recovered_percent=84.9, correct_percent=97.8, ...}
 {update_action=Claim, real_rows=18200, rebuilt_rows=15610, matched_rows=15480, recovered_percent=85.1, correct_percent=99.2, median_time_error_s=0.412, p95_time_error_s=1.903, same_user_percent=99.8, same_state_percent=99.9, same_assignee_percent=99.7}
 ...
-== Evidence left out, and tasks that could not be planned ==
+== Tasks by plan outcome (detail says why a task was left out) ==
+{status=PLANNED, on_replica=true, detail=null, tasks=40112, rows=61204}
+...
+== Evidence left out ==
 {issue=event-after-task-closed, event_kind=CLAIM, occurrences=388, tasks=371}
 Finished BACKTEST
 ```

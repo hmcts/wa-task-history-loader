@@ -3,15 +3,14 @@ package uk.gov.hmcts.reform.wataskhistoryloader.plan;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
-import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.Calibration;
 
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
- * Learns, from intact history, what the plan cannot read anywhere else: the user id Task Management itself
- * writes. Only Task Management's system user writes Configure rows, so they are enough to find it.
+ * Learns, from intact history, what the plan cannot read anywhere else: the user id Task Management writes on
+ * the rows it makes itself. Only that system user writes Configure rows, so they are enough to find it.
  */
 @Repository
 public class CalibrationRepository {
@@ -33,10 +32,10 @@ public class CalibrationRepository {
     }
 
     /**
-     * Calibrates on the history written in [from, to): the user who wrote the most Configure rows.
+     * The user who wrote the most Configure rows in [from, to), or empty when that period has none.
      */
-    public Calibration calibrate(LocalDateTime from, LocalDateTime to) {
-        List<String> users = replicaJdbc.queryForList(SYSTEM_USER, Map.of("from", from, "to", to), String.class);
-        return new Calibration(users.isEmpty() ? null : users.getFirst());
+    public Optional<String> findSystemUser(LocalDateTime from, LocalDateTime to) {
+        return replicaJdbc.queryForList(SYSTEM_USER, Map.of("from", from, "to", to), String.class)
+            .stream().findFirst();
     }
 }

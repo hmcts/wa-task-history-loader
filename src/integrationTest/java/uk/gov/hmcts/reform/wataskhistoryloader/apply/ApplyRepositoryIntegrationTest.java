@@ -69,8 +69,8 @@ class ApplyRepositoryIntegrationTest {
     void afterARollbackThePlanHasToBeMadeAgainBeforeTheTargetChanges() {
         applyRepository.claimFor(Target.LOCAL);
         // What a rollback leaves: no audit, and a plan that still says the task was applied.
-        work.update("insert into " + SCHEMA + ".task_plan (task_id, on_replica, status, sync_task_row, planned_rows)"
-                        + " values ('t1', true, 'APPLIED', false, 1)");
+        work.update("insert into " + SCHEMA + ".task_plan (task_id, on_replica, status, planned_rows)"
+                        + " values ('t1', true, 'APPLIED', 1)");
 
         assertThatThrownBy(() -> applyRepository.claimFor(Target.REPLICA))
             .isInstanceOf(IllegalStateException.class)

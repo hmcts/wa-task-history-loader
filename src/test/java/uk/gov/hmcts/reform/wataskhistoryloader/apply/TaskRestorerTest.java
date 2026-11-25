@@ -36,7 +36,7 @@ class TaskRestorerTest {
     private static final String LOCK_TIMEOUT = "canceling statement due to lock timeout";
     private static final LocalDateTime SNAPSHOT_TIME = LocalDateTime.parse("2026-11-05T10:00:00");
     private static final PlannedTask PLANNED = new PlannedTask(
-        TASK_ID, true, false, SNAPSHOT_TIME, "{}", new HistoryRows("[]", 0), new HistoryRows("[]", 0));
+        TASK_ID, true, SNAPSHOT_TIME, "{}", new HistoryRows("[]", 0), new HistoryRows("[]", 0));
     private static final AppliedTask APPLIED = new AppliedTask(TASK_ID, false, List.of(7L), ReportRecords.NONE);
 
     @Mock

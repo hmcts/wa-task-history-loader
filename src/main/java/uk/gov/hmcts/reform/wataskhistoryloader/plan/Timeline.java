@@ -45,11 +45,10 @@ final class Timeline {
         List<Step> steps = new ArrayList<>();
         List<KnownRow> knownRows = new ArrayList<>();
 
+        // The task's last real row before the gap comes first, so the walk starts from the state it left.
         for (HistoryRow row : evidence.existingRows()) {
             knownRows.add(new KnownRow(row.action(), row.updated()));
-            if (!row.updated().isBefore(scope.fillStart())) {
-                steps.add(new Step.Existing(row));
-            }
+            steps.add(new Step.Existing(row));
         }
         if (scope.includeSnapshot()) {
             knownRows.add(new KnownRow(snapshot.lastUpdatedAction(), snapshot.lastUpdated()));

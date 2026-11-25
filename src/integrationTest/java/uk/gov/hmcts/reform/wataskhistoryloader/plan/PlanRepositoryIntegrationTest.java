@@ -39,6 +39,7 @@ class PlanRepositoryIntegrationTest {
 
     private final JdbcTemplate replica = ReplicaDatabase.replicaJdbc();
     private final JdbcTemplate work = ReplicaDatabase.workJdbc();
+    private WorkSchema workSchema;
     private PlanRepository repository;
 
     @BeforeEach
@@ -46,7 +47,8 @@ class PlanRepositoryIntegrationTest {
         ReplicaDatabase.reset(SCHEMA);
         LoaderProperties properties = new LoaderProperties();
         properties.setWorkSchema(SCHEMA);
-        new WorkSchema(properties, ReplicaDatabase.work(SCHEMA)).create();
+        workSchema = new WorkSchema(properties, ReplicaDatabase.work(SCHEMA));
+        workSchema.create();
         repository = new PlanRepository(new NamedParameterJdbcTemplate(ReplicaDatabase.replica()),
                                         new NamedParameterJdbcTemplate(ReplicaDatabase.work(SCHEMA)));
     }
@@ -63,7 +65,7 @@ class PlanRepositoryIntegrationTest {
     }
 
     @Test
-    void restoreEvidenceCarriesTheSnapshotFieldsAndTheReplicaTaskRow() {
+    void restoreEvidenceCarriesTheSnapshotFieldsAndSaysTheTaskIsOnTheReplica() {
         LocalDateTime reconfigured = LocalDateTime.parse("2026-11-05T10:30:00.123");
         LocalDateTime requested = LocalDateTime.parse("2026-11-05T10:29:00");
         LocalDateTime changed = LocalDateTime.parse("2026-11-05T10:45:00.250");
@@ -86,7 +88,6 @@ class PlanRepositoryIntegrationTest {
             "t1", CREATED, "TERMINATED", "alice", true, "completed", "EXUI_USER_COMPLETION", changed, "system",
             "Terminate", reconfigured, requested));
         assertThat(evidence.onReplica()).isTrue();
-        assertThat(evidence.replicaRowUpdated()).isEqualTo(LocalDateTime.parse("2026-11-05T08:30:00"));
     }
 
     @Test
@@ -155,7 +156,6 @@ class PlanRepositoryIntegrationTest {
         TaskEvidence evidence = repository.loadEvidence(List.of("lost"), SETTINGS, PlanMode.RESTORE).get("lost");
 
         assertThat(evidence.onReplica()).isFalse();
-        assertThat(evidence.replicaRowUpdated()).isNull();
         assertThat(evidence.existingRows()).isEmpty();
         assertThat(evidence.events()).isEmpty();
     }
@@ -176,19 +176,18 @@ class PlanRepositoryIntegrationTest {
 
         assertThat(evidence.onReplica()).isTrue();
         assertThat(evidence.existingRows()).extracting(HistoryRow::updateId).containsExactly(2L, 5L, 6L);
-        assertThat(evidence.replicaRowUpdated()).isEqualTo(AS_OF.minusHours(1));
     }
 
     @Test
-    void backtestTakesTheNewestVisibleRowAsTheReplicaRowEvenWhenOnlyTheBaseIsVisible() {
+    void backtestKeepsATaskOnTheReplicaWhenOnlyItsRowBeforeTheGapIsVisible() {
         snapshotRow("t1");
         historyRow(1, "t1", GAP_START.minusHours(3), "Configure", "system", "UNASSIGNED", null);
         historyRow(2, "t1", GAP_START.plusHours(1), "Claim", "alice", "ASSIGNED", "alice");
 
         TaskEvidence evidence = repository.loadEvidence(List.of("t1"), SETTINGS, PlanMode.BACKTEST).get("t1");
 
+        assertThat(evidence.onReplica()).isTrue();
         assertThat(evidence.existingRows()).extracting(HistoryRow::updateId).containsExactly(1L);
-        assertThat(evidence.replicaRowUpdated()).isEqualTo(GAP_START.minusHours(3));
     }
 
     @Test
@@ -202,7 +201,6 @@ class PlanRepositoryIntegrationTest {
             .get("created-in-gap");
 
         assertThat(evidence.onReplica()).isFalse();
-        assertThat(evidence.replicaRowUpdated()).isNull();
         assertThat(evidence.existingRows()).isEmpty();
         assertThat(evidence.events()).extracting(TelemetryEvent::itemId).containsExactly("init-1");
     }
@@ -225,17 +223,17 @@ class PlanRepositoryIntegrationTest {
         PlanIssue issue = new PlanIssue("t1", "event-not-used", "CLAIM", LocalDateTime.parse("2026-11-05T10:00:00"));
 
         repository.save(List.of(
-            new TaskPlan("t1", true, TaskPlan.Status.PLANNED, true, List.of(base, snapshotRow), List.of(issue), null),
-            new TaskPlan("t2", false, TaskPlan.Status.UNRESOLVED, false, List.of(), List.of(), "no-start")));
+            new TaskPlan("t1", true, TaskPlan.Status.PLANNED, List.of(base, snapshotRow), List.of(issue), null),
+            TaskPlan.unresolved("t2", false, List.of(), "no-start")));
 
         assertThat(work.queryForList("select * from %s.task_plan order by task_id".formatted(SCHEMA)))
             .containsExactly(
-                taskPlanWithDetail("t1", true, "PLANNED", true, 2, null),
-                taskPlanWithDetail("t2", false, "UNRESOLVED", false, 0, "no-start"));
+                taskPlanWithDetail("t1", true, "PLANNED", 2, null),
+                taskPlanWithDetail("t2", false, "UNRESOLVED", 0, "no-start"));
         assertThat(work.queryForList("""
             select task_id, updated, update_action, updated_by, state, assignee, termination_reason,
                    termination_process, last_reconfiguration_time, reconfigure_request_time, template,
-                   base_update_id, snapshot_notes, snapshot_row, source, confidence, rule
+                   base_update_id, snapshot_notes, snapshot_row, confidence, rule
             from %s.planned_row order by plan_row_id""".formatted(SCHEMA)))
             .containsExactly(plannedRowValues(base, false), plannedRowValues(snapshotRow, true));
         assertThat(work.queryForList("select * from %s.plan_issue".formatted(SCHEMA)))
@@ -246,9 +244,9 @@ class PlanRepositoryIntegrationTest {
 
     @Test
     void clearPlanEmptiesThePlanTablesRestartsRowNumbersAndKeepsWhatWasApplied() {
-        repository.save(List.of(new TaskPlan("t1", true, TaskPlan.Status.PLANNED, false,
+        repository.save(List.of(new TaskPlan("t1", true, TaskPlan.Status.PLANNED,
             List.of(plannedRow("t1", "2026-11-05T09:30:00", "Claim", PlannedRow.Template.BASE, 1L, false)),
-            List.of(new PlanIssue("t1", "issue", null, null)), null)));
+            List.of(new PlanIssue("t1", "issue", "CLAIM", LocalDateTime.parse("2026-11-05T09:30:00"))), null)));
         work.update("insert into %s.applied_task (task_id, seeded, synced, rebuild_mode, task_assignments_before)"
                         .formatted(SCHEMA) + " values ('t1', false, false, 'REPLACE', '[]')");
 
@@ -263,16 +261,35 @@ class PlanRepositoryIntegrationTest {
         assertThat(work.queryForObject("select count(*) from %s.applied_task".formatted(SCHEMA), Integer.class))
             .isOne();
 
-        repository.save(List.of(new TaskPlan("t1", true, TaskPlan.Status.PLANNED, false,
+        repository.save(List.of(new TaskPlan("t1", true, TaskPlan.Status.PLANNED,
             List.of(plannedRow("t1", "2026-11-05T09:30:00", "Claim", PlannedRow.Template.BASE, 1L, false)),
             List.of(), null)));
         assertThat(work.queryForObject("select plan_row_id from %s.planned_row".formatted(SCHEMA), Long.class))
             .isOne();
     }
 
-    private Map<String, Object> taskPlanWithDetail(String taskId, boolean onReplica, String status, boolean sync,
-                                                   int rows, String detail) {
-        return mapWithNulls("task_id", taskId, "on_replica", onReplica, "status", status, "sync_task_row", sync,
+    @Test
+    void workAreaBuiltByAnEarlierVersionIsBroughtInLineAndTakesANewPlan() {
+        // The two columns an earlier version required for every row.
+        work.execute("alter table %s.task_plan add column sync_task_row boolean not null".formatted(SCHEMA));
+        work.execute("alter table %s.planned_row add column source text not null".formatted(SCHEMA));
+
+        workSchema.create();
+        repository.save(List.of(new TaskPlan("t1", true, TaskPlan.Status.PLANNED,
+            List.of(plannedRow("t1", "2026-11-05T09:30:00", "Claim", PlannedRow.Template.BASE, 1L, false)),
+            List.of(), null)));
+
+        assertThat(work.queryForList("""
+            select column_name from information_schema.columns
+            where table_schema = ? and column_name in ('sync_task_row', 'source')""", String.class, SCHEMA))
+            .isEmpty();
+        assertThat(work.queryForObject("select count(*) from %s.planned_row".formatted(SCHEMA), Integer.class))
+            .isOne();
+    }
+
+    private Map<String, Object> taskPlanWithDetail(String taskId, boolean onReplica, String status, int rows,
+                                                   String detail) {
+        return mapWithNulls("task_id", taskId, "on_replica", onReplica, "status", status,
                             "planned_rows", rows, "detail", detail);
     }
 
@@ -285,7 +302,7 @@ class PlanRepositoryIntegrationTest {
             "reconfigure_request_time", Timestamp.valueOf(row.reconfigureRequestTime()),
             "template", row.template().name(),
             "base_update_id", row.baseUpdateId() == null ? null : row.baseUpdateId().intValue(),
-            "snapshot_notes", row.snapshotNotes(), "snapshot_row", snapshotRow, "source", "APP_INSIGHTS",
+            "snapshot_notes", row.snapshotNotes(), "snapshot_row", snapshotRow,
             "confidence", "OBSERVED", "rule", "claim-request");
     }
 
@@ -302,7 +319,7 @@ class PlanRepositoryIntegrationTest {
         return new PlannedRow(taskId, LocalDateTime.parse(updated), action, "alice", "ASSIGNED", "alice",
                               "completed", "EXUI_USER_COMPLETION", LocalDateTime.parse("2026-11-05T09:00:01"),
                               LocalDateTime.parse("2026-11-05T09:00:02"), template, baseUpdateId, true, snapshotRow,
-                              PlannedRow.RowSource.APP_INSIGHTS, PlannedRow.Confidence.OBSERVED, "claim-request");
+                              PlannedRow.Confidence.OBSERVED, "claim-request");
     }
 
     private void snapshotRow(String taskId) {

@@ -7,16 +7,15 @@ import java.time.LocalDateTime;
  * which the replica turns into rows of its own tables.
  *
  * @param onReplica    whether the replica had a row for the task when it was planned
- * @param copyTaskRow  the plan found that row missing or out of date
  * @param snapshotTime when the primary last changed the task, as the snapshot saw it
  * @param taskRow      the primary's row of the task
  * @param historyRows  the missing history rows, oldest first
- * @param snapshotRows the history row that records the primary's row itself, which the replica's own trigger
- *                     writes when the tasks row is copied
+ * @param snapshotRows the history row that records the primary's row itself, when the replica lacks it. Where
+ *                     the replica's tasks row is missing or behind, that row is copied and the replica's own
+ *                     trigger writes this history row
  */
 record PlannedTask(String taskId,
                    boolean onReplica,
-                   boolean copyTaskRow,
                    LocalDateTime snapshotTime,
                    String taskRow,
                    HistoryRows historyRows,

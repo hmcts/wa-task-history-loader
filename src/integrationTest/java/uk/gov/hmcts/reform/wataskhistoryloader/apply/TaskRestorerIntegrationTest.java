@@ -96,10 +96,10 @@ class TaskRestorerIntegrationTest {
             presentTaskWithLostClaim(taskId);
         }
         snapshotStep.run();
-        planTask("done", true, true, "NOTHING_TO_DO");
-        planTask("deferred", false, true, "DEFERRED");
+        planTask("done", true, "NOTHING_TO_DO");
+        planTask("deferred", false, "DEFERRED");
         for (String taskId : List.of("b-planned", "a-planned", "c-planned")) {
-            planTask(taskId, true, false, "PLANNED");
+            planTask(taskId, true, "PLANNED");
         }
 
         assertThat(applyRepository.nextPlanned("", 2)).extracting(PlannedTask::taskId)
@@ -115,7 +115,7 @@ class TaskRestorerIntegrationTest {
     void taskPlannedAsAbsentThatIsNowOnTheReplicaIsSkippedAndNothingChanges() {
         presentTaskWithLostClaim("arrived");
         snapshotStep.run();
-        planTask("arrived", false, true, "PLANNED");
+        planTask("arrived", false, "PLANNED");
         plannedRow("arrived", "10:00:00", "Claim", ALICE, "ASSIGNED", ALICE, "SNAPSHOT", null, true);
         Map<String, List<Map<String, Object>>> before = state();
 
@@ -129,7 +129,7 @@ class TaskRestorerIntegrationTest {
     void taskPlannedAsPresentThatIsNotOnTheReplicaIsSkippedAndNothingChanges() {
         lost(Change.of("vanished", at("10:00:00"), "UNASSIGNED", null, "Configure", SYSTEM_USER, at("10:00:09")));
         snapshotStep.run();
-        planTask("vanished", true, false, "PLANNED");
+        planTask("vanished", true, "PLANNED");
         plannedRow("vanished", "10:00:09", "Configure", SYSTEM_USER, "UNASSIGNED", null, "SNAPSHOT", null, true);
         Map<String, List<Map<String, Object>>> before = state();
 
@@ -146,7 +146,7 @@ class TaskRestorerIntegrationTest {
         presentTaskWithLostClaim("broken");
         newTaskWithLostConfigure("healthy");
         snapshotStep.run();
-        planTask("broken", true, false, "PLANNED");
+        planTask("broken", true, "PLANNED");
         plannedRow("broken", "10:00:00", "Claim", ALICE, "ASSIGNED", ALICE, "BASE", 987_654L, false);
         planSeedFromSnapshot("healthy");
         List<Map<String, Object>> historyBefore = history("broken");
@@ -205,7 +205,7 @@ class TaskRestorerIntegrationTest {
             set title = 'title on the primary', has_warnings = true, notes = '[{"code": "TA01"}]'::jsonb
             where task_id = 'warned'""");
         snapshotStep.run();
-        planTask("warned", true, false, "PLANNED");
+        planTask("warned", true, "PLANNED");
         plannedRow("warned", "09:30:00.020", "Unclaim", ALICE, "UNASSIGNED", null, "BASE", baseId, false, false);
         plannedRow("warned", "10:00:00.030", "Claim", BOB, "ASSIGNED", BOB, "BASE", baseId, true, false);
 
@@ -299,7 +299,7 @@ class TaskRestorerIntegrationTest {
         snapshotStep.run();
         replicated(Change.of("moved-on", created, "COMPLETED", ALICE, "Complete", ALICE, at("12:30:00"))
                        .withProcess("EXUI_USER_COMPLETION"));
-        planTask("moved-on", true, true, "PLANNED");
+        planTask("moved-on", true, "PLANNED");
         plannedRow("moved-on", "10:00:00", "Claim", ALICE, "ASSIGNED", ALICE, "SNAPSHOT", null, true);
         Map<String, Object> tasksRowBefore = replica.queryForMap(
             "select * from cft_task_db.tasks where task_id = 'moved-on'");
@@ -359,7 +359,7 @@ class TaskRestorerIntegrationTest {
                        replica.queryForObject("select min(update_id) from cft_task_db.task_history"
                                                   + " where task_id = 'synced'", Long.class));
         snapshotStep.run();
-        planTask("synced", true, true, "PLANNED");
+        planTask("synced", true, "PLANNED");
         plannedRow("synced", "10:00:00", "Claim", ALICE, "ASSIGNED", ALICE, "SNAPSHOT", null, true);
 
         Map<ApplyOutcome, Integer> outcomes = applyPlanned(REPLACE);
@@ -434,7 +434,7 @@ class TaskRestorerIntegrationTest {
         long baseId = replica.queryForObject(
             "select update_id from cft_task_db.task_history where task_id = 'synced'", Long.class);
         snapshotStep.run();
-        planTask("synced", true, true, "PLANNED");
+        planTask("synced", true, "PLANNED");
         plannedRow("synced", "09:30:00", "AddWarning", SYSTEM_USER, "UNASSIGNED", null, "BASE", baseId, false);
         plannedRow("synced", "10:00:00", "Claim", ALICE, "ASSIGNED", ALICE, "SNAPSHOT", null, true);
         assertThat(applyPlanned(REPLACE)).isEqualTo(Map.of(SYNCED, 1));
@@ -558,13 +558,13 @@ class TaskRestorerIntegrationTest {
     }
 
     private void planLostUnclaimAndClaim(String taskId, long baseUpdateId) {
-        planTask(taskId, true, false, "PLANNED");
+        planTask(taskId, true, "PLANNED");
         plannedRow(taskId, "09:30:00.020", "Unclaim", ALICE, "UNASSIGNED", null, "BASE", baseUpdateId, false);
         plannedRow(taskId, "10:00:00.030", "Claim", BOB, "ASSIGNED", BOB, "BASE", baseUpdateId, false);
     }
 
     private void planSeedFromSnapshot(String taskId) {
-        planTask(taskId, false, true, "PLANNED");
+        planTask(taskId, false, "PLANNED");
         plannedRow(taskId, "10:00:09", "Configure", SYSTEM_USER, "UNASSIGNED", null, "SNAPSHOT", null, true);
     }
 
@@ -583,10 +583,10 @@ class TaskRestorerIntegrationTest {
         return applied.size();
     }
 
-    private void planTask(String taskId, boolean onReplica, boolean syncTaskRow, String status) {
+    private void planTask(String taskId, boolean onReplica, String status) {
         work.update("""
-            insert into %s.task_plan (task_id, on_replica, status, sync_task_row, planned_rows, detail)
-            values (?, ?, ?, ?, 0, ?)""".formatted(SCHEMA), taskId, onReplica, status, syncTaskRow, NO_DETAIL);
+            insert into %s.task_plan (task_id, on_replica, status, planned_rows, detail)
+            values (?, ?, ?, 0, ?)""".formatted(SCHEMA), taskId, onReplica, status, NO_DETAIL);
     }
 
     private void plannedRow(String taskId, String time, String action, String user, String state, String assignee,
@@ -599,8 +599,8 @@ class TaskRestorerIntegrationTest {
         work.update("""
             insert into %s.planned_row
               (task_id, updated, update_action, updated_by, state, assignee, template, base_update_id,
-               snapshot_notes, snapshot_row, source, confidence, rule)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RULE', 'INFERRED', 'test')""".formatted(SCHEMA),
+               snapshot_notes, snapshot_row, confidence, rule)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'INFERRED', 'test')""".formatted(SCHEMA),
                     taskId, ts(time), action, user, state, assignee, template, baseUpdateId, snapshotNotes,
                     snapshotRow);
     }

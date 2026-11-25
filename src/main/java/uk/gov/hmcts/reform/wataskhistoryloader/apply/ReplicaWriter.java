@@ -191,15 +191,15 @@ class ReplicaWriter {
         return behind.getFirst() ? ReplicaRow.BEHIND : ReplicaRow.CURRENT;
     }
 
+    /**
+     * The primary's current row reaches the replica by copying the tasks row where the replica lacks that row
+     * or is behind on it, and as an ordinary history row where the replica's row is already as new.
+     */
     private static ApplyOutcome outcomeFor(PlannedTask task, ReplicaRow row) {
-        boolean copyTaskRow = task.copyTaskRow() && !task.snapshotRows().isEmpty();
-        if (copyTaskRow && row == ReplicaRow.MISSING) {
-            return ApplyOutcome.SEEDED;
+        if (task.snapshotRows().isEmpty() || row == ReplicaRow.CURRENT) {
+            return ApplyOutcome.INSERTED;
         }
-        if (copyTaskRow && row == ReplicaRow.BEHIND) {
-            return ApplyOutcome.SYNCED;
-        }
-        return ApplyOutcome.INSERTED;
+        return row == ReplicaRow.MISSING ? ApplyOutcome.SEEDED : ApplyOutcome.SYNCED;
     }
 
     private List<Long> insertHistory(HistoryRows rows) {

@@ -52,7 +52,7 @@ It is written to `plan_issue` with a reason and left out.
 
 ```mermaid
 flowchart TD
-    A["Read gap-start, gap-end and the as-of time"] --> B["Calibrate: learn Task Management's system user id<br/>from the replica's Configure rows of the 7 days before the gap"]
+    A["Read gap-start, gap-end and the as-of time"] --> B["Calibrate: learn Task Management's system user id<br/>from the replica's Configure rows of the 7 days before the gap.<br/>Stop if there are none"]
     B --> C["Delete the previous plan"]
     C --> D["Take the next 2000 tasks from the snapshot"]
     D --> E["Gather the evidence for each task"]
@@ -110,7 +110,7 @@ task terminated as completed always has a `Complete` row first. It would be plac
 
 | Status in `task_plan` | Meaning | What happens next |
 |---|---|---|
-| `PLANNED` | There are rows to insert, or the task's row must be copied to the replica | APPLY handles it |
+| `PLANNED` | There are history rows to add | APPLY handles it. Where the replica lacks the task's row or is behind on it, APPLY copies that row as well |
 | `NOTHING_TO_DO` | The replica already has everything | Nothing |
 | `UNRESOLVED` | The task cannot be planned from the evidence, usually because the start of its history cannot be established | Left alone. The reason is in `detail` |
 | `DEFERRED` | Set later by APPLY, not by PLAN: the primary changed the task after the snapshot | Picked up by the next SNAPSHOT, EXTRACT, PLAN, APPLY round |
@@ -122,7 +122,6 @@ Reasons you can find in `task_plan.detail`:
 |---|---|
 | `history-without-task-row` | The replica has history for the task but no task row. Should not happen, a person must look |
 | `missing-on-replica-but-created-after-gap` | The task was created after replication resumed and is still missing. That is not caused by the gap |
-| `system-user-unknown` | Calibration found no `Configure` row before the gap, so Task Management's system user id is unknown |
 | `auto-assignee-unknown` | An auto-assigned task was reassigned before any exact row, so its first assignee is not recorded anywhere |
 | `changed-since-snapshot` | Set by APPLY: the primary changed the task after the snapshot |
 
@@ -231,6 +230,7 @@ All are optional and have no environment variable. Pass them in `--args`.
 | `history-loader.gap-end must be after history-loader.gap-start` | The dates are the wrong way round | Correct them |
 | `The moment the primary was read is not known. Run the SNAPSHOT command first.` | No snapshot in this work schema | Run [SNAPSHOT](01-snapshot.md) |
 | `The primary was read at ..., before the gap ended at ...` | `gap-end` is later than the snapshot | Check `gap-end` |
+| `The replica has no Configure row in the PT168H before the gap ...` | Calibration found nothing to learn Task Management's system user id from, and without it no first row of a task can be rebuilt. The previous plan is kept | Check `gap-start`. If the replica really received no new task in that week, lengthen `history-loader.calibration.lookback` |
 | A connection error that names the replica's host | The replica cannot be reached | Check VPN and `REPLICA_DB_*` |
 
 ---

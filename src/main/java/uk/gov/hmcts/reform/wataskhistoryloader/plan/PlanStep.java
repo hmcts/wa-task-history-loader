@@ -7,7 +7,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.reform.wataskhistoryloader.LoaderStep;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Command;
-import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.Calibration;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.PlanSettings;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.TaskEvidence;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.model.TaskPlan;
@@ -56,9 +55,8 @@ public class PlanStep implements LoaderStep {
     public void plan(PlanMode mode) {
         PlanSettings settings = settingsFactory.create();
 
-        //grab all records from the replica with configuration event gap start - 7 days
-        Calibration calibration = calibrate(settings);
-        HistoryPlanner planner = new HistoryPlanner(settings, calibration);
+        //Find the system user by checking configure action
+        HistoryPlanner planner = new HistoryPlanner(settings, systemUser(settings));
 
         planRepository.clearPlan();
 
@@ -67,11 +65,13 @@ public class PlanStep implements LoaderStep {
         int rows = 0;
         String lastTaskId = "";
 
+        // Get the first batch from primary_task
         List<String> taskIds = planRepository.nextTaskIds(lastTaskId, properties.getPlanning().getBatchSize());
 
         while (!taskIds.isEmpty()) {
             //Gathers everything known about the given tasks.
-            Map<String, TaskEvidence> evidence = planRepository.loadEvidence(taskIds, settings, mode); //Load the evidence in the map
+            //Load the evidence in the map
+            Map<String, TaskEvidence> evidence = planRepository.loadEvidence(taskIds, settings, mode);
             List<TaskPlan> plans = taskIds.stream().map(evidence::get).map(planner::plan).toList();
             workTransaction.executeWithoutResult(status -> planRepository.save(plans));
 
@@ -85,16 +85,19 @@ public class PlanStep implements LoaderStep {
         log.info("Planned {} history rows. Tasks by outcome: {}", rows, tasksByStatus);
     }
 
-    // Find system user in task management
-    private Calibration calibrate(PlanSettings settings) {
+    // Find system user in task management. Without it no first row of a task can be rebuilt, so the run stops.
+    private String systemUser(PlanSettings settings) {
         Duration lookback = properties.getCalibration().getLookback();
 
-        Calibration calibration = calibrationRepository.calibrate(
-            settings.gapStart().minus(lookback), settings.gapStart());
+        String systemUser = calibrationRepository
+            .findSystemUser(settings.gapStart().minus(lookback), settings.gapStart())
+            .orElseThrow(() -> new IllegalStateException(
+                "The replica has no Configure row in the " + lookback + " before the gap, so the user id Task"
+                    + " Management writes on its own rows is unknown. Check history-loader.gap-start, or"
+                    + " lengthen history-loader.calibration.lookback."));
 
-        log.info("Calibrated on the {} before the gap: system user {}", lookback,
-                 calibration.systemUser().orElse("unknown"));
+        log.info("Calibrated on the {} before the gap: system user {}", lookback, systemUser);
 
-        return calibration;
+        return systemUser;
     }
 }

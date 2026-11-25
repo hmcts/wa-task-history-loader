@@ -78,14 +78,14 @@ public class ReportRepository {
 
     public List<Map<String, Object>> tasksByOutcome() {
         return rows("""
-            select status, on_replica, sync_task_row as copy_task_row, count(*) as tasks, sum(planned_rows) as rows
+            select status, on_replica, detail, count(*) as tasks, sum(planned_rows) as rows
             from task_plan group by 1, 2, 3 order by 1, 2, 3""");
     }
 
     public List<Map<String, Object>> rowsByActionAndConfidence() {
         return rows("""
-            select update_action, confidence, source, rule, count(*) as rows
-            from planned_row group by 1, 2, 3, 4 order by 1, 2, 3, 4""");
+            select update_action, confidence, rule, count(*) as rows
+            from planned_row group by 1, 2, 3 order by 1, 2, 3""");
     }
 
     public List<Map<String, Object>> issues() {

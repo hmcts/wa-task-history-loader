@@ -46,7 +46,6 @@ create table if not exists task_plan (
   task_id       text primary key,
   on_replica    boolean not null,
   status        text    not null,
-  sync_task_row boolean not null,
   planned_rows  integer not null,
   detail        text
 );
@@ -68,13 +67,17 @@ create table if not exists planned_row (
   base_update_id            integer,
   snapshot_notes            boolean   not null default false,
   snapshot_row              boolean   not null default false,
-  source                    text      not null,
   confidence                text      not null,
   rule                      text      not null
 );
 create index if not exists planned_row_task_idx on planned_row (task_id, updated);
 
--- Evidence the plan could not use, and tasks it could not finish, with the reason.
+-- Columns an earlier version of the tool kept in the plan. A work area that version built is brought in
+-- line here. Nothing is lost: the next PLAN run rewrites both tables.
+alter table task_plan drop column if exists sync_task_row;
+alter table planned_row drop column if exists source;
+
+-- Evidence the plan could not use, with the reason. Why a task could not be planned is in task_plan.detail.
 create table if not exists plan_issue (
   task_id    text not null,
   issue      text not null,

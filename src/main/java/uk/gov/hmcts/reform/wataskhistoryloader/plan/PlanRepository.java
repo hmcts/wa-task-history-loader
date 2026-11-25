@@ -20,10 +20,11 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Reads the evidence the plan needs, from the replica's own tables and from the work database, and stores the
@@ -86,10 +87,12 @@ public class PlanRepository {
      * gap are hidden, and a task whose history starts inside the gap is treated as one the replica never saw.
      */
     public Map<String, TaskEvidence> loadEvidence(List<String> taskIds, PlanSettings settings, PlanMode mode) {
-        Map<String, TaskSnapshot> snapshots = snapshots(taskIds); // Get the snapshot from primary_task
-        Map<String, List<HistoryRow>> history = existingRows(taskIds, settings); // Get the exiting rows from the task_history table in replica
+        Map<String, TaskSnapshot> snapshots = snapshots(taskIds); // Get the snapshots from primary_task
+        // Get the exiting rows from the task_history table in replica
+        Map<String, List<HistoryRow>> history = existingRows(taskIds, settings);
         Map<String, List<TelemetryEvent>> telemetry = telemetry(taskIds, settings); // Grab the appinsights data
-        Map<String, LocalDateTime> replicaRows = mode == PlanMode.RESTORE ? replicaTaskRows(taskIds) : Map.of();
+        // Get the tasks from task replica table
+        Set<String> onReplica = mode == PlanMode.RESTORE ? tasksOnReplica(taskIds) : Set.of();
 
         Map<String, TaskEvidence> evidence = new HashMap<>();
         for (String taskId : taskIds) {
@@ -97,7 +100,7 @@ public class PlanRepository {
             List<TelemetryEvent> events = telemetry.getOrDefault(taskId, List.of());
             TaskSnapshot snapshot = snapshots.get(taskId);
             evidence.put(taskId, mode == PlanMode.RESTORE
-                ? new TaskEvidence(snapshot, replicaRows.containsKey(taskId), replicaRows.get(taskId), rows, events)
+                ? new TaskEvidence(snapshot, onReplica.contains(taskId), rows, events)
                 : backtestEvidence(snapshot, rows, events, settings));
         }
         return evidence;
@@ -107,17 +110,13 @@ public class PlanRepository {
                                                  List<TelemetryEvent> events, PlanSettings settings) {
         boolean existedBeforeGap = realRows.stream().anyMatch(row -> row.updated().isBefore(settings.gapStart()));
         if (!existedBeforeGap) {
-            return new TaskEvidence(snapshot, false, null, List.of(), events);
+            return new TaskEvidence(snapshot, false, List.of(), events);
         }
         List<HistoryRow> visible = realRows.stream()
             .filter(row -> row.updated().isBefore(settings.asOf()))
             .filter(row -> row.updated().isBefore(settings.gapStart()) || !row.updated().isBefore(settings.gapEnd()))
             .toList();
-        LocalDateTime replicaRowUpdated = visible.stream()
-            .map(HistoryRow::updated)
-            .max(Comparator.naturalOrder())
-            .orElse(null);
-        return new TaskEvidence(snapshot, true, replicaRowUpdated, visible, events);
+        return new TaskEvidence(snapshot, true, visible, events);
     }
 
     private Map<String, TaskSnapshot> snapshots(List<String> taskIds) {
@@ -136,15 +135,9 @@ public class PlanRepository {
         return snapshots;
     }
 
-    private Map<String, LocalDateTime> replicaTaskRows(List<String> taskIds) {
-        Map<String, LocalDateTime> updated = new HashMap<>();
-        replicaJdbc.query(
-            "select task_id, last_updated_timestamp from cft_task_db.tasks where task_id in (:ids)",
-            Map.of(IDS, taskIds),
-            row -> {
-                updated.put(row.getString("task_id"), time(row, "last_updated_timestamp"));
-            });
-        return updated;
+    private Set<String> tasksOnReplica(List<String> taskIds) {
+        return new HashSet<>(replicaJdbc.queryForList(
+            "select task_id from cft_task_db.tasks where task_id in (:ids)", Map.of(IDS, taskIds), String.class));
     }
 
     private Map<String, List<HistoryRow>> existingRows(List<String> taskIds, PlanSettings settings) {
@@ -180,19 +173,19 @@ public class PlanRepository {
 
     public void save(List<TaskPlan> plans) {
         workJdbc.batchUpdate("""
-            insert into task_plan (task_id, on_replica, status, sync_task_row, planned_rows, detail)
-            values (:taskId, :onReplica, :status, :syncTaskRow, :plannedRows, :detail)""",
+            insert into task_plan (task_id, on_replica, status, planned_rows, detail)
+            values (:taskId, :onReplica, :status, :plannedRows, :detail)""",
             plans.stream().map(PlanRepository::taskPlanParameters).toArray(SqlParameterSource[]::new));
 
         workJdbc.batchUpdate("""
             insert into planned_row
               (task_id, updated, update_action, updated_by, state, assignee, termination_reason,
                termination_process, last_reconfiguration_time, reconfigure_request_time, template,
-               base_update_id, snapshot_notes, snapshot_row, source, confidence, rule)
+               base_update_id, snapshot_notes, snapshot_row, confidence, rule)
             values
               (:taskId, :updated, :action, :updatedBy, :state, :assignee, :terminationReason,
                :terminationProcess, :lastReconfigurationTime, :reconfigureRequestTime, :template,
-               :baseUpdateId, :snapshotNotes, :snapshotRow, :source, :confidence, :rule)""",
+               :baseUpdateId, :snapshotNotes, :snapshotRow, :confidence, :rule)""",
             plans.stream().flatMap(plan -> plan.rows().stream())
                 .map(PlanRepository::plannedRowParameters).toArray(SqlParameterSource[]::new));
 
@@ -208,7 +201,6 @@ public class PlanRepository {
             .addValue("taskId", plan.taskId())
             .addValue("onReplica", plan.onReplica())
             .addValue("status", plan.status().name())
-            .addValue("syncTaskRow", plan.syncTaskRow())
             .addValue("plannedRows", plan.rows().size())
             .addValue("detail", plan.detail());
     }
@@ -229,7 +221,6 @@ public class PlanRepository {
             .addValue("baseUpdateId", row.baseUpdateId())
             .addValue("snapshotNotes", row.snapshotNotes())
             .addValue("snapshotRow", row.snapshotRow())
-            .addValue("source", row.source().name())
             .addValue("confidence", row.confidence().name())
             .addValue("rule", row.rule());
     }

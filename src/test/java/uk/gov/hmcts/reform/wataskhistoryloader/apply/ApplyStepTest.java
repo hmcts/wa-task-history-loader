@@ -321,6 +321,6 @@ class ApplyStepTest {
 
     private static PlannedTask task(String taskId) {
         HistoryRows none = new HistoryRows("[]", 0);
-        return new PlannedTask(taskId, true, false, LocalDateTime.parse("2026-11-05T10:00:00"), "{}", none, none);
+        return new PlannedTask(taskId, true, LocalDateTime.parse("2026-11-05T10:00:00"), "{}", none, none);
     }
 }

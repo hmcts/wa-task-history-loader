@@ -41,6 +41,8 @@ public class BacktestStep implements LoaderStep {
         ReportStep.print("Rebuilt rows against real rows, by action (recovered = real rows that were rebuilt,"
                              + " correct = rebuilt rows that have a real counterpart)",
                          reportRepository.backtestResult());
-        ReportStep.print("Evidence left out, and tasks that could not be planned", reportRepository.issues());
+        ReportStep.print("Tasks by plan outcome (detail says why a task was left out)",
+                         reportRepository.tasksByOutcome());
+        ReportStep.print("Evidence left out", reportRepository.issues());
     }
 }
