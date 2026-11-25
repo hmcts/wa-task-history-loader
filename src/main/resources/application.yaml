@@ -27,8 +27,7 @@ azure:
     role-name: WA Task Management
     chunk: 1h
     max-rows-per-query: 400000
-    # App Insights can take this long to show a record; EXTRACT refuses a window that ends more recently.
-    ingestion-delay: 10m
+
 
 history-loader:
   # The restore steps: SNAPSHOT, EXTRACT, PLAN, REPORT, APPLY, ROLLBACK.
@@ -38,9 +37,11 @@ history-loader:
   # Schemas of the work database that hold the working tables of a restore and of a back-test.
   work-schema: ${LOADER_WORK_SCHEMA:task_history_restore}
   backtest-work-schema: ${LOADER_BACKTEST_WORK_SCHEMA:task_history_backtest}
+
   # UTC, for example 2026-11-05T09:12:44
-  gap-start: ${LOADER_GAP_START:}
-  gap-end: ${LOADER_GAP_END:}
+  gap-start:  2026-11-10T19:58:01
+  gap-end: 2026-11-16T17:13:05
+
   # Only for BACKTEST: the moment to pretend the primary was read.
   as-of: ${LOADER_AS_OF:}
   # How long one COPY from the primary or the replica may run, overriding the server's statement_timeout
@@ -52,7 +53,7 @@ history-loader:
     password: ${PRIMARY_DB_PASSWORD:}
     maximum-pool-size: 2
   replica:
-    jdbc-url: jdbc:postgresql://${REPLICA_DB_HOST:localhost}:${REPLICA_DB_PORT:5432}/${REPLICA_DB_NAME:cft_task_db_replica}${REPLICA_DB_OPTIONS:}
+    jdbc-url: jdbc:postgresql://${REPLICA_DB_HOST:localhost}:${REPLICA_DB_PORT:5432}/${REPLICA_DB_NAME:cft_task_db}${REPLICA_DB_OPTIONS:}
     username: ${REPLICA_DB_USERNAME:}
     password: ${REPLICA_DB_PASSWORD:}
     maximum-pool-size: 2
@@ -65,10 +66,7 @@ history-loader:
     password: ${WORK_DB_PASSWORD:loader}
     maximum-pool-size: 4
   apply:
-    # Where APPLY and ROLLBACK write. LOCAL is a trial: the plan, made from the replica, is applied to the
-    # local replica, and the replica is only read. REPLICA is the real thing.
-    target: ${LOADER_APPLY_TARGET:LOCAL}
-    # APPLY and ROLLBACK change replica data only when this is true as well.
-    enabled: ${LOADER_APPLY_ENABLED:false}
-    rebuild-mode: ${LOADER_REBUILD_MODE:REPLACE}
+    # Where APPLY and ROLLBACK write. false is a trial: the plan, made from the replica, is applied to the
+    # local replica, and the replica is only read. true is the real replica.
+    real-replica: ${LOADER_APPLY_REAL_REPLICA:false}
     max-tasks: ${LOADER_APPLY_MAX_TASKS:0}
