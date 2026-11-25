@@ -9,7 +9,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
 
 import javax.sql.DataSource;
 
@@ -42,8 +41,7 @@ public class DataSourceConfiguration {
     @ConfigurationProperties("history-loader.replica")
     public HikariDataSource replicaDataSource(LoaderProperties properties) {
         HikariDataSource dataSource = pool(REPLICA);
-        LoaderProperties.Apply apply = properties.getApply();
-        if (apply.getTarget() != Target.REPLICA || !apply.isEnabled()) {
+        if (!properties.getApply().isRealReplica()) {
             refuseWrites(dataSource);
         }
         waitBrieflyForLocks(dataSource, properties);
@@ -110,7 +108,7 @@ public class DataSourceConfiguration {
         LoaderProperties properties,
         @Qualifier("replicaJdbc") NamedParameterJdbcTemplate replicaJdbc,
         @Qualifier("localReplicaJdbc") NamedParameterJdbcTemplate localReplicaJdbc) {
-        return properties.getApply().getTarget() == Target.REPLICA ? replicaJdbc : localReplicaJdbc;
+        return properties.getApply().isRealReplica() ? replicaJdbc : localReplicaJdbc;
     }
 
     @Bean
@@ -118,7 +116,7 @@ public class DataSourceConfiguration {
         LoaderProperties properties,
         @Qualifier("replicaTransaction") TransactionTemplate replicaTransaction,
         @Qualifier("localReplicaTransaction") TransactionTemplate localReplicaTransaction) {
-        return properties.getApply().getTarget() == Target.REPLICA ? replicaTransaction : localReplicaTransaction;
+        return properties.getApply().isRealReplica() ? replicaTransaction : localReplicaTransaction;
     }
 
     private static HikariDataSource pool(String name) {

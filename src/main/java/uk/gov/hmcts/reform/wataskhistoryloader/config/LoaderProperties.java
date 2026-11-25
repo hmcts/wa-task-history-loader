@@ -82,18 +82,6 @@ public class LoaderProperties {
         MERGE
     }
 
-    public enum Target {
-        /**
-         * The local replica, the cft_task_db schema of the work database: an end-to-end trial. Each task's rows
-         * are copied there from the replica first, and the replica itself is only read.
-         */
-        LOCAL,
-        /**
-         * The replica itself.
-         */
-        REPLICA
-    }
-
     @Data
     public static class Calibration {
         /**
@@ -119,30 +107,17 @@ public class LoaderProperties {
     @Data
     public static class Apply {
         /**
-         * The database APPLY and ROLLBACK change. The replica has to be named: left alone, they run a trial.
+         * Which database APPLY and ROLLBACK change. False, the default, is a trial on the local replica, the
+         * cft_task_db schema of the work database: each task's rows are copied there from the replica first,
+         * and the replica itself is only read. True is the real replica.
          */
-        private Target target = Target.LOCAL;
-        /**
-         * Must be set to true, on the command line, for APPLY or ROLLBACK to change replica data. A trial on
-         * the local replica does not need it.
-         */
-        private boolean enabled;
+        private boolean realReplica;
         private RebuildMode rebuildMode = RebuildMode.REPLACE;
         /**
          * How long a statement on the replica waits for a lock, a task's row held by replication above all,
          * before that task fails and is left for the next run.
          */
         private Duration lockTimeout = Duration.ofSeconds(5);
-        /**
-         * Name of the primary's replication slot that feeds the replica's tasks table. Apply copies task
-         * rows to the replica only once this slot is active and has passed the point where the primary
-         * was read.
-         */
-        private String replicationSlot;
-        /**
-         * For a rehearsal on a restored copy, which has no replication to check.
-         */
-        private boolean skipReplicationCheck;
         /**
          * Stop after this many tasks. Zero means no limit.
          */

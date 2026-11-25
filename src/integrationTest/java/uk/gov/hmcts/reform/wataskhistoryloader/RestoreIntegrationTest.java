@@ -23,7 +23,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static uk.gov.hmcts.reform.wataskhistoryloader.support.TaskChanges.SYSTEM_USER;
 import static uk.gov.hmcts.reform.wataskhistoryloader.support.TaskChanges.lost;
@@ -65,7 +64,7 @@ class RestoreIntegrationTest {
     static void databases(DynamicPropertyRegistry registry) {
         ReplicaDatabase.connect(registry, SCHEMA);
         // Decided when the application starts: the replica's connections accept writes only with this set.
-        registry.add("history-loader.apply.enabled", () -> true);
+        registry.add("history-loader.apply.real-replica", () -> true);
     }
 
     @BeforeEach
@@ -74,10 +73,7 @@ class RestoreIntegrationTest {
         workSchema.create();
         properties.setGapStart(GAP_START);
         properties.setGapEnd(GAP_END);
-        properties.getApply().setEnabled(true);
         properties.getApply().setRebuildMode(LoaderProperties.RebuildMode.REPLACE);
-        // The test database has no replication to check.
-        properties.getApply().setSkipReplicationCheck(true);
 
         // Intact history before the gap, from which the system user is learnt.
         LocalDateTime earlier = GAP_START.minusDays(1);
@@ -259,15 +255,6 @@ class RestoreIntegrationTest {
         assertThat(work.queryForObject(
             "select status from " + SCHEMA + ".task_plan where task_id = 'task-new'", String.class))
             .isEqualTo("NOTHING_TO_DO");
-    }
-
-    @Test
-    void applyRefusesToRunUntilItIsSwitchedOn() {
-        properties.getApply().setEnabled(false);
-
-        assertThatThrownBy(() -> applyStep.run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("history-loader.apply.enabled=true");
     }
 
     private void restore() {

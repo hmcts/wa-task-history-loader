@@ -36,25 +36,6 @@ class PrimaryStateRepositoryIntegrationTest {
         assertThat(repository.isUnchanged("deleted", CHANGED)).isFalse();
     }
 
-    @Test
-    void anUnknownSlotNameGivesNoState() {
-        assertThat(repository.slotState("no_such_slot", "0/16B3748")).isEmpty();
-    }
-
-    @Test
-    void slotWithNoSubscriberIsReportedInactiveAndComparedWithTheGivenLogPosition() {
-        JdbcTemplate primary = ReplicaDatabase.primaryJdbc();
-        primary.execute("select pg_create_logical_replication_slot('history_loader_it', 'pgoutput')");
-        try {
-            assertThat(repository.slotState("history_loader_it", "0/0"))
-                .contains(new PrimaryStateRepository.SlotState(false, true));
-            assertThat(repository.slotState("history_loader_it", "FFFFFFFF/FFFFFFFF"))
-                .contains(new PrimaryStateRepository.SlotState(false, false));
-        } finally {
-            primary.execute("select pg_drop_replication_slot('history_loader_it')");
-        }
-    }
-
     private void insertPrimary(String taskId, LocalDateTime changed) {
         primary.update("""
             insert into cft_task_db.tasks (task_id, due_date_time, created, priority_date, last_updated_timestamp)

@@ -37,9 +37,9 @@ import static uk.gov.hmcts.reform.wataskhistoryloader.support.TaskChanges.replic
 /**
  * A back-test over real history made by the replica's own triggers. The gap is an intact period: the test
  * knows the true rows, so it can say how many the rebuild recovers, and that replica data is never touched.
- * APPLY is left switched off, as it is for every run that is not meant to change the replica, so the
- * replica's connections refuse writes. The App Insights records are put in the work database directly, so the
- * query API answers with nothing.
+ * history-loader.apply.real-replica is left unset, as it is for every run that is not meant to change the
+ * replica, so the replica's connections refuse writes. The App Insights records are put in the work database
+ * directly, so the query API answers with nothing.
  */
 @SpringBootTest(classes = Application.class)
 class BacktestIntegrationTest {

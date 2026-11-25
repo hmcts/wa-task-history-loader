@@ -5,7 +5,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.lifecycle.Startables;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
 import uk.gov.hmcts.reform.wataskhistoryloader.schema.ReplicaSchema;
 
 import java.util.List;
@@ -41,9 +40,7 @@ public final class ReplicaDatabase {
     private static final PostgreSQLContainer<?> CONTAINER = new PostgreSQLContainer<>("postgres:14")
         .withDatabaseName(REPLICA_DB)
         .withUsername("postgres")
-        .withPassword("postgres")
-        // Lets tests create a logical replication slot, as the real primary has.
-        .withCommand("postgres", "-c", "wal_level=logical");
+        .withPassword("postgres");
 
     @SuppressWarnings("resource")
     private static final PostgreSQLContainer<?> WORK_CONTAINER = new PostgreSQLContainer<>("postgres:14")
@@ -106,24 +103,16 @@ public final class ReplicaDatabase {
     }
 
     /**
-     * Points an application context at the databases, with the given schema as its work area. APPLY and
-     * ROLLBACK write to the replica.
+     * Points an application context at the databases, with the given schema as its work area. As for an
+     * operator, APPLY and ROLLBACK write to the local replica, and the tool's connections to the replica are
+     * read-only, unless the test sets history-loader.apply.real-replica as well.
      */
     public static void connect(DynamicPropertyRegistry registry, String workSchema) {
-        connect(registry, workSchema, Target.REPLICA);
-    }
-
-    /**
-     * Points an application context at the databases, with the given schema as its work area and the given
-     * database as the one APPLY and ROLLBACK write to.
-     */
-    public static void connect(DynamicPropertyRegistry registry, String workSchema, Target target) {
         start();
         connect(registry, "primary", CONTAINER, PRIMARY_DB);
         connect(registry, "replica", CONTAINER, REPLICA_DB);
         connect(registry, "work", WORK_CONTAINER, WORK_DB);
         registry.add("history-loader.work-schema", () -> workSchema);
-        registry.add("history-loader.apply.target", target::name);
         // Never the operator's own database of docker-compose.yml.
         registry.add("spring.docker.compose.enabled", () -> false);
     }

@@ -1,7 +1,7 @@
 # 6. APPLY
 
 **In one sentence:** write the planned history rows into a database: by default into a copy on your
-machine (a trial), and only when you say so explicitly into the real replica.
+machine (a trial), and only when you set one flag into the real replica.
 
 ## Why it exists
 
@@ -10,35 +10,29 @@ something. To keep that safe it has two modes, and the harmless one is the defau
 
 | | Trial (default) | Real |
 |---|---|---|
-| Setting | nothing, or `apply.target=LOCAL` | `apply.target=REPLICA` **and** `apply.enabled=true` |
+| Setting | nothing, or `apply.real-replica=false` | `apply.real-replica=true` |
 | Writes to | The local replica: schema `cft_task_db` in the work database on your machine | The replica |
 | The real replica | Only read | **Changed** |
-| Needs a replication slot | No | Yes |
 | Safety gate | Third | Fourth and last |
 
 In both modes it also writes the audit to the work database, so that [ROLLBACK](07-rollback.md) can
 undo it.
 
-## Workflow: the checks before anything is written
+## Workflow: the check before anything is written
 
 ```mermaid
 flowchart TD
-    A["APPLY starts"] --> B{"Target?"}
-    B -- "LOCAL (default)" --> D
-    B -- "REPLICA" --> C{"apply.enabled=true?"}
-    C -- "no" --> X1["Stop: APPLY is switched off"]
-    C -- "yes" --> D{"Does this work schema still hold<br/>applied work for the OTHER target?"}
-    D -- "yes" --> X2["Stop: ROLLBACK that target first,<br/>then PLAN again"]
-    D -- "no" --> E{"Target REPLICA and the plan<br/>copies task rows?"}
-    E -- "no" --> G
-    E -- "yes" --> F{"Replication slot active and past<br/>the point of the snapshot?"}
-    F -- "no" --> X3["Stop: wait for replication<br/>to catch up"]
-    F -- "yes" --> G["Apply the planned tasks,<br/>100 at a time"]
+    A["APPLY starts"] --> B{"apply.real-replica?"}
+    B -- "false (default)" --> C["Write to the local replica"]
+    B -- "true" --> D["Write to the real replica"]
+    C --> E{"Does this work schema still hold<br/>work applied to the OTHER one?"}
+    D --> E
+    E -- "yes" --> X["Stop: ROLLBACK there first,<br/>then PLAN again"]
+    E -- "no" --> G["Apply the planned tasks,<br/>100 at a time"]
 ```
 
-Why the replication check: a task that is missing from the replica might only be late. If APPLY copied
-it by hand and replication then delivered it as well, replication would stop on a duplicate key. Once
-the slot has confirmed everything up to the snapshot, whatever is still missing is really lost.
+APPLY does not wait for replication. The gap is long past, so a task the replica still lacks is lost,
+not late.
 
 ## Workflow: what happens to one task
 
@@ -86,7 +80,7 @@ only inserts, updates and deletes rows in the replica's own `cft_task_db` tables
 | `PRIMARY_DB_*` | Yes | For a task the replica never had, APPLY asks the primary whether it changed since the snapshot |
 | `LOADER_APPLY_MAX_TASKS` | Optional | Stop after this many tasks |
 | `LOADER_REBUILD_MODE` | Optional, default `REPLACE` | See [Rebuild mode](#rebuild-mode) |
-| `LOADER_APPLY_TARGET`, `LOADER_APPLY_ENABLED` | Leave unset | Unset means trial |
+| `LOADER_APPLY_REAL_REPLICA` | Leave unset | Unset means trial |
 
 ### Run it
 
@@ -137,8 +131,8 @@ The numbers are examples.
 
 ```text
 Running APPLY in work schema task_history_restore
-Applying the plan to the local replica (a trial; set history-loader.apply.target=REPLICA for the real one)
-Applied 100 tasks to the local replica (a trial; set history-loader.apply.target=REPLICA for the real one). Outcomes: {INSERTED=9, SEEDED=38, SYNCED=53}
+Applying the plan to the local replica (a trial; set history-loader.apply.real-replica=true for the real one)
+Applied 100 tasks to the local replica (a trial; set history-loader.apply.real-replica=true for the real one). Outcomes: {INSERTED=9, SEEDED=38, SYNCED=53}
 Finished APPLY
 ```
 
@@ -208,39 +202,28 @@ is the plan you just tried.
 - [ ] Replication is running again and has caught up.
 - [ ] You run the tool from a machine close to the replica. APPLY talks to the replica about ten times
   per task. Over a slow link expect a few tasks per second.
-- [ ] You know the name of the replication slot that feeds the replica's tasks table. On the primary:
-
-  ```sql
-  select slot_name, active, confirmed_flush_lsn from pg_replication_slots;
-  ```
 
 ### Environment variables
 
 | Variable | Needed | Meaning |
 |---|---|---|
 | `REPLICA_DB_*` | Yes | The login needs **write** access to the tables of `cft_task_db`. It does not need the right to create anything |
-| `PRIMARY_DB_*` | Yes | Read only: the replication slot check, and the check that a task has not changed since the snapshot |
+| `PRIMARY_DB_*` | Yes | Read only: the check that a task has not changed since the snapshot |
 | `LOADER_REBUILD_MODE` | Optional, default `REPLACE` | See [Rebuild mode](#rebuild-mode) |
 
 Give the settings below on the command line of each run, not as exported variables.
 
 | Setting | Meaning |
 |---|---|
-| `--history-loader.apply.target=REPLICA` | Write to the replica |
-| `--history-loader.apply.enabled=true` | The explicit switch. Without it APPLY refuses the replica |
-| `--history-loader.apply.replication-slot=<slot>` | The primary's slot that feeds the replica's tasks table |
+| `--history-loader.apply.real-replica=true` | Write to the real replica |
 | `--history-loader.apply.max-tasks=100` | Stop after 100 tasks |
-
-For a rehearsal against a restored copy of the replica, which nothing replicates into, there is no slot
-to check. Use `--history-loader.apply.skip-replication-check=true` in place of the slot name. Never use
-it against the live replica.
 
 ### Run it
 
 First 100 tasks:
 
 ```bash
-./gradlew bootRun --args='--history-loader.command=APPLY --history-loader.apply.target=REPLICA --history-loader.apply.enabled=true --history-loader.apply.max-tasks=100 --history-loader.apply.replication-slot=<slot>'
+./gradlew bootRun --args='--history-loader.command=APPLY --history-loader.apply.real-replica=true --history-loader.apply.max-tasks=100'
 ```
 
 Check them with the queries under [Look at the result](#look-at-the-result). The `task_history_restore`
@@ -249,16 +232,14 @@ tables are still in the work database. Run the `cft_task_db` queries on the repl
 Then the rest:
 
 ```bash
-./gradlew bootRun --args='--history-loader.command=APPLY --history-loader.apply.target=REPLICA --history-loader.apply.enabled=true --history-loader.apply.replication-slot=<slot>'
+./gradlew bootRun --args='--history-loader.command=APPLY --history-loader.apply.real-replica=true'
 ```
 
 With the jar:
 
 ```bash
 java -jar build/libs/wa-task-history-loader.jar --history-loader.command=APPLY \
-  --history-loader.apply.target=REPLICA --history-loader.apply.enabled=true \
-  --history-loader.apply.max-tasks=100 \
-  --history-loader.apply.replication-slot=<slot>
+  --history-loader.apply.real-replica=true --history-loader.apply.max-tasks=100
 ```
 
 A second run continues with the tasks that are still `PLANNED`. Tasks already applied are not applied
@@ -271,7 +252,7 @@ Some tasks are put off because they changed on the primary after the snapshot. R
 
 ```mermaid
 flowchart LR
-    A["SNAPSHOT"] --> B["wait 10 min"] --> C["EXTRACT"] --> D["PLAN"] --> E["APPLY<br/>target REPLICA"] --> F["REPORT"]
+    A["SNAPSHOT"] --> B["wait 10 min"] --> C["EXTRACT"] --> D["PLAN"] --> E["APPLY<br/>real replica"] --> F["REPORT"]
     F --> G{"DEFERRED<br/>tasks left?"}
     G -- "yes" --> A
     G -- "no" --> H["Done"]
@@ -320,20 +301,14 @@ Decide with whoever consumes these tables.
   PLAN or a ROLLBACK puts right. It never misses a task the target did keep.
 - **One target at a time.** A work schema serves either the local replica or the real one. To switch,
   ROLLBACK on the old target and PLAN again.
-- **A trial is always safe.** Unless both `apply.target=REPLICA` and `apply.enabled=true` are set, the
-  tool's connections to the replica are read-only, so the database itself refuses a write.
+- **A trial is always safe.** Unless `apply.real-replica=true` is set, the tool's connections to the
+  replica are read-only, so the database itself refuses a write.
 
 ## If it goes wrong
 
 | Message | Meaning | What to do |
 |---|---|---|
-| `APPLY changes replica data and is switched off` | `apply.target=REPLICA` without `apply.enabled=true` | Add `--history-loader.apply.enabled=true` if you really mean the replica |
-| `This work schema holds the plan and the audit of an APPLY to LOCAL, which mean nothing on REPLICA` | A trial is still applied | Run `ROLLBACK`, then `PLAN`, then APPLY again |
-| `Set history-loader.apply.replication-slot ...` | No slot name was given | Add `--history-loader.apply.replication-slot=<slot>` |
-| `The primary has no replication slot named ...` | Wrong slot name | Check `pg_replication_slots` on the primary |
-| `Replication slot ... is not active` | Replication is not running | Start replication first |
-| `Replication slot ... has not yet confirmed the point where the primary was read` | The replica is still catching up | Wait, then run APPLY again |
-| `The snapshot does not record where the primary's log stood` | No log position is stored with the snapshot | Run SNAPSHOT and PLAN again |
+| `This work schema holds the plan and the audit of an APPLY to LOCAL, which mean nothing on REPLICA` | A trial is still applied | Run `ROLLBACK` without the flag, then `PLAN`, then APPLY again |
 | In `apply_failure`: `the history row the plan copies from no longer exists` | The replica changed since PLAN | Run PLAN again |
 | In `apply_failure`: `canceling statement due to lock timeout` | Replication held the task's row | Run APPLY again |
 

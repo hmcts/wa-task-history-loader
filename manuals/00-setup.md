@@ -85,7 +85,7 @@ export PRIMARY_DB_USERNAME=<user>
 export PRIMARY_DB_PASSWORD=<password>
 export PRIMARY_DB_OPTIONS='?sslmode=require'
 
-# Replica database: read, and written only by APPLY / ROLLBACK with target REPLICA
+# Replica database: read, and written only by APPLY / ROLLBACK with apply.real-replica=true
 export REPLICA_DB_HOST=<replica host>
 export REPLICA_DB_PORT=5432
 export REPLICA_DB_NAME=cft_task_db
@@ -134,14 +134,13 @@ The work database variables have working defaults. Leave them alone unless port 
 | `LOADER_WORK_SCHEMA` | `task_history_restore` | `history-loader.work-schema` | Schema that holds the work tables of a restore |
 | `LOADER_BACKTEST_WORK_SCHEMA` | `task_history_backtest` | `history-loader.backtest-work-schema` | Schema that holds the work tables of a back-test |
 | `LOADER_COPY_TIMEOUT` | `1h` | `history-loader.copy-timeout` | How long one big read from the primary or replica may run. `0` means no limit |
-| `LOADER_APPLY_TARGET` | `LOCAL` | `history-loader.apply.target` | Where APPLY and ROLLBACK write: `LOCAL` (trial) or `REPLICA` |
-| `LOADER_APPLY_ENABLED` | `false` | `history-loader.apply.enabled` | Must be `true` before the replica is changed |
+| `LOADER_APPLY_REAL_REPLICA` | `false` | `history-loader.apply.real-replica` | Where APPLY and ROLLBACK write: `false` is the local replica (trial), `true` the real replica |
 | `LOADER_REBUILD_MODE` | `REPLACE` | `history-loader.apply.rebuild-mode` | How report records are rebuilt: `REPLACE` or `MERGE`, see [APPLY](06-apply.md#rebuild-mode) |
 | `LOADER_APPLY_MAX_TASKS` | `0` | `history-loader.apply.max-tasks` | Stop APPLY after this many tasks. `0` means all |
 
-> **Tip.** Give the two dangerous switches, `apply.target` and `apply.enabled`, on the command line of
-> the one run that needs them. An `export LOADER_APPLY_ENABLED=true` stays in the terminal and applies
-> to every later run.
+> **Tip.** Give the one dangerous switch, `apply.real-replica`, on the command line of the one run that
+> needs it. An `export LOADER_APPLY_REAL_REPLICA=true` stays in the terminal and applies to every later
+> run.
 
 ### Settings that have no environment variable
 
@@ -151,8 +150,6 @@ Pass these inside `--args='...'` when you need them.
 |---|---|---|
 | `history-loader.gap-start` | written in `application.yaml` | Time of the last change the replica received before replication stopped (UTC) |
 | `history-loader.gap-end` | written in `application.yaml` | Time from which the replica receives changes again (UTC) |
-| `history-loader.apply.replication-slot` | none | Name of the primary's replication slot that feeds the replica. Needed by APPLY on the replica |
-| `history-loader.apply.skip-replication-check` | `false` | Only for a rehearsal on a restored copy that nothing replicates into |
 | `history-loader.apply.lock-timeout` | `5s` | How long APPLY waits for a task's row lock before that task fails |
 | `history-loader.planning.batch-size` | `2000` | Tasks planned per batch |
 | `history-loader.planning.match-tolerance` | `1m` | How long after an App Insights record its history row can have been stamped |
@@ -233,7 +230,7 @@ The tables you will look at most:
 
 | Table | Filled by | Holds |
 |---|---|---|
-| `setting` | SNAPSHOT, APPLY | Small facts: `as_of`, `snapshot_lsn`, `apply_target` |
+| `setting` | SNAPSHOT, APPLY | Small facts: `as_of`, `apply_target` |
 | `primary_task` | SNAPSHOT | The primary's row of every affected task, as JSON |
 | `telemetry_chunk` | EXTRACT | Which App Insights time slices are already loaded |
 | `telemetry_event` | EXTRACT | One row per task request or log line found |

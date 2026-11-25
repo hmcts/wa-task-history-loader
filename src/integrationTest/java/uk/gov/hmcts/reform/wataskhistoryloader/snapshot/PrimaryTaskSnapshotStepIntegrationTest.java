@@ -148,16 +148,6 @@ class PrimaryTaskSnapshotStepIntegrationTest {
     }
 
     @Test
-    void restoreStoresTheLogPositionOfThePrimaryAsALsn() {
-        insertPrimary("t1", LONG_AGO, GAP_START);
-
-        step.run();
-
-        assertThat(settings.find(SettingRepository.SNAPSHOT_LSN)).hasValueSatisfying(
-            lsn -> assertThat(lsn).matches("^[0-9A-F]+/[0-9A-F]+$"));
-    }
-
-    @Test
     void restoreReplacesThePreviousSnapshot() {
         insertPrimary("first", LONG_AGO, GAP_START);
         insertPrimary("second", LONG_AGO, GAP_START.plusHours(1));

@@ -26,7 +26,6 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
 
     private static final String SNAPSHOT_TABLE = "primary_task";
     private static final String PRIMARY_CLOCK = "select (now() at time zone 'utc')::timestamp";
-    private static final String PRIMARY_WAL_POSITION = "select pg_current_wal_lsn()::text";
 
     private final LoaderProperties properties;
     private final NamedParameterJdbcTemplate primaryJdbc;
@@ -74,10 +73,6 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
                 SNAPSHOT_TABLE, primary, SnapshotQueries.tasksAffectedByTheGap(gapStart, gapEnd));
 
             settings.putAsOf(asOf);
-            // Every change in the snapshot was committed before this position. Once replication has passed it,
-            // a task the replica still lacks was lost and is not merely late.
-            settings.put(SettingRepository.SNAPSHOT_LSN,
-                         primaryJdbc.queryForObject(PRIMARY_WAL_POSITION, Map.of(), String.class));
             return rows;
         });
         log.info("Copied {} task rows from the primary, read at {}", copied, asOf);

@@ -8,7 +8,6 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.PlannedTask.HistoryRows;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.RebuildMode;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
 import uk.gov.hmcts.reform.wataskhistoryloader.schema.SettingRepository;
 
 import java.sql.ResultSet;
@@ -30,6 +29,9 @@ class ApplyRepository {
     static final String CHANGED_SINCE_SNAPSHOT = "changed-since-snapshot";
 
     private static final String TASK_ID = "taskId";
+    /** How a work area names the database it was applied to: the local replica, or the real one. */
+    private static final String LOCAL = "LOCAL";
+    private static final String REPLICA = "REPLICA";
 
     /**
      * Each planned history row becomes a document: the replica's row it copies, when its template is that
@@ -97,36 +99,28 @@ class ApplyRepository {
     }
 
     /**
-     * Makes this work area the given target's, which APPLY and ROLLBACK do before they change anything.
+     * Makes this work area serve the real replica or the local one, which APPLY and ROLLBACK do before they
+     * change anything.
      *
-     * <p>The audit holds update ids of the database APPLY wrote to. On another database they are other rows,
-     * and a rollback there would remove those. So a work area serves one target at a time, and the target
-     * changes only once nothing applied to the earlier one is left here. A work area that does not say
-     * where it was applied dates from when the replica was the only target.
+     * <p>The audit holds update ids of the database APPLY wrote to. On the other database they are other
+     * rows, and a rollback there would remove those. So a work area serves one of the two at a time, and
+     * changes over only once nothing applied to the earlier one is left here. A work area that does not say
+     * where it was applied dates from when the real replica was the only choice.
      */
-    void claimFor(Target target) {
-        Target earlier = settings.find(SettingRepository.APPLY_TARGET).map(Target::valueOf).orElse(Target.REPLICA);
-        if (earlier != target && holdsAppliedWork()) {
+    void claimFor(boolean realReplica) {
+        String target = realReplica ? REPLICA : LOCAL;
+        String earlier = settings.find(SettingRepository.APPLY_TARGET).orElse(REPLICA);
+        if (!earlier.equals(target) && holdsAppliedWork()) {
             throw new IllegalStateException(
                 "This work schema holds the plan and the audit of an APPLY to " + earlier + ", which mean nothing"
-                    + " on " + target + ". Undo that one first (ROLLBACK with history-loader.apply.target="
-                    + earlier + ") and run PLAN again, or use another history-loader.work-schema.");
+                    + " on " + target + ". Undo that one first (ROLLBACK with history-loader.apply.real-replica="
+                    + REPLICA.equals(earlier) + ") and run PLAN again, or use another history-loader.work-schema.");
         }
-        settings.put(SettingRepository.APPLY_TARGET, target.name());
+        settings.put(SettingRepository.APPLY_TARGET, target);
     }
 
     private boolean holdsAppliedWork() {
         return Boolean.TRUE.equals(workJdbc.queryForObject(HOLDS_APPLIED_WORK, Map.of(), Boolean.class));
-    }
-
-    /**
-     * Whether applying the plan can copy a task row to the replica. Only a plan that holds the primary's
-     * current row leads to one.
-     */
-    boolean hasPlannedTaskRowCopies() {
-        return Boolean.TRUE.equals(workJdbc.queryForObject("""
-            select exists (select 1 from task_plan t join planned_row p on p.task_id = t.task_id
-                           where t.status = 'PLANNED' and p.snapshot_row)""", Map.of(), Boolean.class));
     }
 
     List<PlannedTask> nextPlanned(String afterTaskId, int limit) {

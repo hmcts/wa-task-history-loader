@@ -32,9 +32,7 @@ sequenceDiagram
     L->>P: COPY the tasks the gap may have affected
     P-->>L: task rows as JSON, streamed one by one
     L->>W: replace primary_task with these rows
-    L->>P: where does your write-ahead log stand?
-    P-->>L: the log position
-    L->>W: save as_of and snapshot_lsn in setting
+    L->>W: save as_of in setting
     L-->>You: Copied N task rows from the primary
 ```
 

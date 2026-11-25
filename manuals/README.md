@@ -110,7 +110,7 @@ The same as commands, for the first pass:
 ```
 
 ```bash
-./gradlew bootRun --args='--history-loader.command=APPLY --history-loader.apply.target=REPLICA --history-loader.apply.enabled=true --history-loader.apply.max-tasks=100 --history-loader.apply.replication-slot=<slot>'
+./gradlew bootRun --args='--history-loader.command=APPLY --history-loader.apply.real-replica=true --history-loader.apply.max-tasks=100'
 ```
 
 Run them from the `wa-task-history-loader` folder, with Docker running. Wait ten minutes between
@@ -137,7 +137,7 @@ flowchart LR
     R -- "PLAN and BACKTEST read" --> L
     L -- "every operation" --> WS
     L -- "APPLY and ROLLBACK, trial" --> LC
-    L -. "APPLY and ROLLBACK<br/>only with target=REPLICA<br/>and enabled=true" .-> R
+    L -. "APPLY and ROLLBACK<br/>only with real-replica=true" .-> R
 ```
 
 The dotted arrow is the only way anything reaches the replica.
@@ -168,7 +168,7 @@ The full list with defaults is in [Setup](00-setup.md#environment-variables).
 | Replica | `REPLICA_DB_HOST`, `REPLICA_DB_PORT`, `REPLICA_DB_NAME`, `REPLICA_DB_USERNAME`, `REPLICA_DB_PASSWORD`, `REPLICA_DB_OPTIONS` | PLAN, BACKTEST, APPLY, ROLLBACK on the replica |
 | App Insights | `APP_INSIGHTS_APP_ID`, and `APP_INSIGHTS_API_KEY` or `APP_INSIGHTS_BEARER_TOKEN` | EXTRACT, BACKTEST |
 | Work database | `WORK_DB_HOST`, `WORK_DB_PORT`, `WORK_DB_NAME`, `WORK_DB_USERNAME`, `WORK_DB_PASSWORD` | All. The defaults work |
-| Behaviour | `LOADER_COMMAND`, `LOADER_AS_OF`, `LOADER_WORK_SCHEMA`, `LOADER_BACKTEST_WORK_SCHEMA`, `LOADER_COPY_TIMEOUT`, `LOADER_APPLY_TARGET`, `LOADER_APPLY_ENABLED`, `LOADER_REBUILD_MODE`, `LOADER_APPLY_MAX_TASKS` | See each manual |
+| Behaviour | `LOADER_COMMAND`, `LOADER_AS_OF`, `LOADER_WORK_SCHEMA`, `LOADER_BACKTEST_WORK_SCHEMA`, `LOADER_COPY_TIMEOUT`, `LOADER_APPLY_REAL_REPLICA`, `LOADER_REBUILD_MODE`, `LOADER_APPLY_MAX_TASKS` | See each manual |
 
 The gap dates have no environment variable. They are set in `application.yaml` or on the command line,
 see [The gap dates](00-setup.md#the-gap-dates).

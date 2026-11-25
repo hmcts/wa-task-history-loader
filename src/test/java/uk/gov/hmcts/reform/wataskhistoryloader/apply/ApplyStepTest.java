@@ -7,15 +7,11 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.PlannedTask.HistoryRows;
-import uk.gov.hmcts.reform.wataskhistoryloader.apply.PrimaryStateRepository.SlotState;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.RebuildMode;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
-import uk.gov.hmcts.reform.wataskhistoryloader.schema.SettingRepository;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -35,8 +31,6 @@ import static org.mockito.Mockito.when;
 class ApplyStepTest {
 
     private static final int PAGE = ApplyRepository.PAGE_SIZE;
-    private static final String SLOT = "tm_slot";
-    private static final String LSN = "0/16B3748";
     private static final PlannedTask T1 = task("t1");
     private static final PlannedTask T2 = task("t2");
     private static final PlannedTask T3 = task("t3");
@@ -47,10 +41,6 @@ class ApplyStepTest {
     private TaskRestorer taskRestorer;
     @Mock
     private LocalReplicaCopier localReplicaCopier;
-    @Mock
-    private PrimaryStateRepository primaryState;
-    @Mock
-    private SettingRepository settingRepository;
 
     private LoaderProperties properties;
     private ApplyStep step;
@@ -58,27 +48,13 @@ class ApplyStepTest {
     @BeforeEach
     void setUp() {
         properties = new LoaderProperties();
-        properties.getApply().setTarget(Target.REPLICA);
-        properties.getApply().setEnabled(true);
-        properties.getApply().setReplicationSlot(SLOT);
-        step = new ApplyStep(
-            properties, applyRepository, taskRestorer, localReplicaCopier, primaryState, settingRepository);
+        properties.getApply().setRealReplica(true);
+        step = new ApplyStep(properties, applyRepository, taskRestorer, localReplicaCopier);
     }
 
     @Test
     void runsTheApplyCommand() {
         assertThat(step.command()).isEqualTo(LoaderProperties.Command.APPLY);
-    }
-
-    @Test
-    void refusesToRunWhenApplyIsNotSwitchedOn() {
-        properties.getApply().setEnabled(false);
-
-        assertThatThrownBy(() -> step.run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("history-loader.apply.enabled=true");
-
-        verifyNoInteractions(applyRepository, taskRestorer, primaryState, settingRepository);
     }
 
     @Test
@@ -88,15 +64,15 @@ class ApplyStepTest {
         step.run();
 
         InOrder order = inOrder(taskRestorer, applyRepository);
-        order.verify(applyRepository).claimFor(Target.REPLICA);
+        order.verify(applyRepository).claimFor(true);
         order.verify(taskRestorer).checkReplica();
         order.verify(applyRepository).nextPlanned("", PAGE);
     }
 
     @Test
-    void appliesNothingWhenTheWorkAreaBelongsToAnotherTarget() {
+    void appliesNothingWhenTheWorkAreaHoldsWorkAppliedToTheOtherReplica() {
         doThrow(new IllegalStateException("holds the plan and the audit of an APPLY to LOCAL"))
-            .when(applyRepository).claimFor(Target.REPLICA);
+            .when(applyRepository).claimFor(true);
 
         assertThatThrownBy(() -> step.run())
             .isInstanceOf(IllegalStateException.class)
@@ -108,20 +84,18 @@ class ApplyStepTest {
     // ---------------------------------------------------------------- a trial on the local replica
 
     @Test
-    void theTargetIsTheLocalReplicaUnlessTheReplicaIsNamed() {
-        assertThat(new LoaderProperties().getApply().getTarget()).isEqualTo(Target.LOCAL);
+    void appliesToTheLocalReplicaUnlessTheRealOneIsAskedFor() {
+        assertThat(new LoaderProperties().getApply().isRealReplica()).isFalse();
     }
 
     @Test
-    void trialNeedsNoSwitchAndHasNoReplicationToWaitFor() {
+    void trialClaimsTheWorkAreaForTheLocalReplica() {
         runAsTrial();
         when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of());
 
         step.run();
 
-        verify(applyRepository).claimFor(Target.LOCAL);
-        verify(applyRepository, never()).hasPlannedTaskRowCopies();
-        verifyNoInteractions(primaryState, settingRepository);
+        verify(applyRepository).claimFor(false);
     }
 
     @Test
@@ -140,109 +114,6 @@ class ApplyStepTest {
         order.verify(taskRestorer).apply(T2, RebuildMode.REPLACE);
         order.verify(localReplicaCopier).copy(List.of("t3"));
         order.verify(taskRestorer).apply(T3, RebuildMode.REPLACE);
-    }
-
-    // ---------------------------------------------------------------- replication gate
-
-    @Test
-    void skipsTheReplicationGateWhenItIsSwitchedOff() {
-        properties.getApply().setSkipReplicationCheck(true);
-        properties.getApply().setReplicationSlot(null);
-        when(applyRepository.hasPlannedTaskRowCopies()).thenReturn(true);
-        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of());
-
-        step.run();
-
-        verifyNoInteractions(primaryState, settingRepository);
-    }
-
-    @Test
-    void skipsTheReplicationGateWhenNoTaskRowCopiesArePlanned() {
-        properties.getApply().setReplicationSlot(null);
-        when(applyRepository.hasPlannedTaskRowCopies()).thenReturn(false);
-        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of());
-
-        step.run();
-
-        verifyNoInteractions(primaryState, settingRepository);
-    }
-
-    @Test
-    void blankSlotNameFailsAndAppliesNothing() {
-        properties.getApply().setReplicationSlot("  ");
-        when(applyRepository.hasPlannedTaskRowCopies()).thenReturn(true);
-
-        assertThatThrownBy(() -> step.run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("history-loader.apply.replication-slot");
-
-        nothingWasApplied();
-    }
-
-    @Test
-    void missingSlotNameFails() {
-        properties.getApply().setReplicationSlot(null);
-        when(applyRepository.hasPlannedTaskRowCopies()).thenReturn(true);
-
-        assertThatThrownBy(() -> step.run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("history-loader.apply.replication-slot");
-    }
-
-    @Test
-    void missingStoredLogPositionTellsTheOperatorToRunSnapshotAndPlanAgain() {
-        when(applyRepository.hasPlannedTaskRowCopies()).thenReturn(true);
-        when(settingRepository.find(SettingRepository.SNAPSHOT_LSN)).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> step.run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("Run SNAPSHOT and PLAN again");
-
-        verifyNoInteractions(primaryState);
-    }
-
-    @Test
-    void anUnknownSlotFailsNamingTheSlot() {
-        when(applyRepository.hasPlannedTaskRowCopies()).thenReturn(true);
-        when(settingRepository.find(SettingRepository.SNAPSHOT_LSN)).thenReturn(Optional.of(LSN));
-        when(primaryState.slotState(SLOT, LSN)).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> step.run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessage("The primary has no replication slot named " + SLOT + ".");
-    }
-
-    @Test
-    void anInactiveSlotFails() {
-        slotIs(new SlotState(false, true));
-
-        assertThatThrownBy(() -> step.run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("Replication slot " + SLOT + " is not active");
-
-        nothingWasApplied();
-    }
-
-    @Test
-    void anActiveSlotThatHasNotPassedTheSnapshotPositionFailsNamingThePosition() {
-        slotIs(new SlotState(true, false));
-
-        assertThatThrownBy(() -> step.run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("has not yet confirmed")
-            .hasMessageContaining(LSN);
-
-        nothingWasApplied();
-    }
-
-    @Test
-    void anActiveSlotThatHasPassedTheSnapshotPositionLetsApplyProceed() {
-        slotIs(new SlotState(true, true));
-        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of());
-
-        assertThatCode(() -> step.run()).doesNotThrowAnyException();
-
-        verify(applyRepository).nextPlanned("", PAGE);
     }
 
     // ---------------------------------------------------------------- paging through the plan
@@ -303,15 +174,7 @@ class ApplyStepTest {
     }
 
     private void runAsTrial() {
-        properties.getApply().setTarget(Target.LOCAL);
-        properties.getApply().setEnabled(false);
-        properties.getApply().setReplicationSlot(null);
-    }
-
-    private void slotIs(SlotState state) {
-        when(applyRepository.hasPlannedTaskRowCopies()).thenReturn(true);
-        when(settingRepository.find(SettingRepository.SNAPSHOT_LSN)).thenReturn(Optional.of(LSN));
-        when(primaryState.slotState(SLOT, LSN)).thenReturn(Optional.of(state));
+        properties.getApply().setRealReplica(false);
     }
 
     private void nothingWasApplied() {

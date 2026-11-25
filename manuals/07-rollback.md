@@ -16,7 +16,7 @@ does not need the primary, App Insights or a plan.
 
 | | Trial (default) | Real |
 |---|---|---|
-| Setting | nothing, or `apply.target=LOCAL` | `apply.target=REPLICA` **and** `apply.enabled=true` |
+| Setting | nothing, or `apply.real-replica=false` | `apply.real-replica=true` |
 | Changes | The local replica on your machine | **The replica** |
 | Must match | The target the APPLY had | The target the APPLY had |
 
@@ -24,9 +24,7 @@ does not need the primary, App Insights or a plan.
 
 ```mermaid
 flowchart TD
-    A["ROLLBACK starts"] --> B{"Target REPLICA without<br/>apply.enabled=true?"}
-    B -- "yes" --> X1["Stop: ROLLBACK is switched off"]
-    B -- "no" --> C{"Was the APPLY made<br/>to this same target?"}
+    A["ROLLBACK starts"] --> C{"Was the APPLY made<br/>to this same target?"}
     C -- "no" --> X2["Stop: use the target<br/>the APPLY had"]
     C -- "yes" --> D["Read the audit,<br/>100 tasks at a time"]
     D --> E["Undo each task<br/>in its own transaction"]
@@ -76,7 +74,7 @@ Two things stay as APPLY left them, on purpose.
 |---|---|---|
 | `REPLICA_DB_*` | Yes | The login needs write access to the tables of `cft_task_db` |
 
-The primary and App Insights are not contacted in either mode. No replication slot is needed.
+The primary and App Insights are not contacted in either mode.
 
 ## Run it
 
@@ -89,14 +87,14 @@ Undo a trial:
 Undo an APPLY on the real replica:
 
 ```bash
-./gradlew bootRun --args='--history-loader.command=ROLLBACK --history-loader.apply.target=REPLICA --history-loader.apply.enabled=true'
+./gradlew bootRun --args='--history-loader.command=ROLLBACK --history-loader.apply.real-replica=true'
 ```
 
 With the jar:
 
 ```bash
 java -jar build/libs/wa-task-history-loader.jar --history-loader.command=ROLLBACK \
-  --history-loader.apply.target=REPLICA --history-loader.apply.enabled=true
+  --history-loader.apply.real-replica=true
 ```
 
 ## What you should see
@@ -105,7 +103,7 @@ The numbers are examples.
 
 ```text
 Running ROLLBACK in work schema task_history_restore
-Rolled back 100 tasks on the local replica (a trial; set history-loader.apply.target=REPLICA for the real one)
+Rolled back 100 tasks on the local replica (a trial; set history-loader.apply.real-replica=true for the real one)
 Finished ROLLBACK
 ```
 
@@ -142,7 +140,7 @@ The usual switch from trial to real is therefore:
 
 ```mermaid
 flowchart LR
-    A["APPLY<br/>trial"] --> B["Look at<br/>the result"] --> C["ROLLBACK<br/>trial"] --> D["PLAN"] --> E["APPLY<br/>target REPLICA"]
+    A["APPLY<br/>trial"] --> B["Look at<br/>the result"] --> C["ROLLBACK<br/>trial"] --> D["PLAN"] --> E["APPLY<br/>real replica"]
 ```
 
 ## Good to know
@@ -161,9 +159,8 @@ flowchart LR
 
 | Message | Meaning | What to do |
 |---|---|---|
-| `ROLLBACK changes replica data and is switched off` | `apply.target=REPLICA` without `apply.enabled=true` | Add `--history-loader.apply.enabled=true` |
-| `This work schema holds the plan and the audit of an APPLY to REPLICA, which mean nothing on LOCAL` | The APPLY was made to the replica, and you are rolling back the local replica | Add `--history-loader.apply.target=REPLICA --history-loader.apply.enabled=true` |
-| `This work schema holds the plan and the audit of an APPLY to LOCAL, which mean nothing on REPLICA` | The APPLY was a trial, and you are rolling back the replica | Leave out `apply.target` |
+| `This work schema holds the plan and the audit of an APPLY to REPLICA, which mean nothing on LOCAL` | The APPLY was made to the real replica, and you are rolling back the local replica | Add `--history-loader.apply.real-replica=true` |
+| `This work schema holds the plan and the audit of an APPLY to LOCAL, which mean nothing on REPLICA` | The APPLY was a trial, and you are rolling back the real replica | Leave out `apply.real-replica` |
 | `... tasks could not be rolled back and still carry the applied rows` | Some tasks failed, usually on a row lock | Read `apply_failure`, then run ROLLBACK again |
 
 ---

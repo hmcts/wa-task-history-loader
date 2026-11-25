@@ -15,8 +15,6 @@ import java.util.Optional;
 public class SettingRepository {
 
     public static final String AS_OF = "as_of";
-    /** The primary's write-ahead log position just after it was read. */
-    public static final String SNAPSHOT_LSN = "snapshot_lsn";
     /** The database APPLY last wrote to from this work area. */
     public static final String APPLY_TARGET = "apply_target";
 

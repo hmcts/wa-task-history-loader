@@ -75,7 +75,7 @@ class TaskRestorerIntegrationTest {
     static void databases(DynamicPropertyRegistry registry) {
         ReplicaDatabase.connect(registry, SCHEMA);
         // Decided when the application starts: the replica's connections accept writes only with this set.
-        registry.add("history-loader.apply.enabled", () -> true);
+        registry.add("history-loader.apply.real-replica", () -> true);
         // Short, so the case of a locked task does not wait long.
         registry.add("history-loader.apply.lock-timeout", () -> "300ms");
     }

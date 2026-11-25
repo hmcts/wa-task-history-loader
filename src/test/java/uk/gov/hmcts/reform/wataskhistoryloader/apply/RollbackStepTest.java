@@ -7,7 +7,6 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
 
 import java.util.List;
 
@@ -44,8 +43,7 @@ class RollbackStepTest {
     @BeforeEach
     void setUp() {
         properties = new LoaderProperties();
-        properties.getApply().setTarget(Target.REPLICA);
-        properties.getApply().setEnabled(true);
+        properties.getApply().setRealReplica(true);
         step = new RollbackStep(properties, applyRepository, taskRestorer);
     }
 
@@ -55,32 +53,21 @@ class RollbackStepTest {
     }
 
     @Test
-    void refusesToRunWhenApplyIsNotSwitchedOn() {
-        properties.getApply().setEnabled(false);
-
-        assertThatThrownBy(() -> step.run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("history-loader.apply.enabled=true");
-
-        verifyNoInteractions(applyRepository, taskRestorer);
-    }
-
-    @Test
     void claimsTheWorkAreaAndChecksTheReplicaBeforeFetchingAppliedTasks() {
         when(applyRepository.nextApplied("", PAGE)).thenReturn(List.of());
 
         step.run();
 
         InOrder order = inOrder(taskRestorer, applyRepository);
-        order.verify(applyRepository).claimFor(Target.REPLICA);
+        order.verify(applyRepository).claimFor(true);
         order.verify(taskRestorer).checkReplica();
         order.verify(applyRepository).nextApplied("", PAGE);
     }
 
     @Test
-    void rollsNothingBackWhenTheAuditBelongsToAnotherTarget() {
+    void rollsNothingBackWhenTheAuditBelongsToTheOtherReplica() {
         doThrow(new IllegalStateException("holds the plan and the audit of an APPLY to LOCAL"))
-            .when(applyRepository).claimFor(Target.REPLICA);
+            .when(applyRepository).claimFor(true);
 
         assertThatThrownBy(() -> step.run())
             .isInstanceOf(IllegalStateException.class)
@@ -91,16 +78,15 @@ class RollbackStepTest {
     }
 
     @Test
-    void trialIsRolledBackWithoutTheSwitch() {
-        properties.getApply().setTarget(Target.LOCAL);
-        properties.getApply().setEnabled(false);
+    void trialIsRolledBackOnTheLocalReplica() {
+        properties.getApply().setRealReplica(false);
         when(applyRepository.nextApplied("", PAGE)).thenReturn(List.of(T1));
         when(applyRepository.nextApplied("t1", PAGE)).thenReturn(List.of());
         when(taskRestorer.rollback(T1)).thenReturn(true);
 
         step.run();
 
-        verify(applyRepository).claimFor(Target.LOCAL);
+        verify(applyRepository).claimFor(false);
         verify(taskRestorer).rollback(T1);
     }
 

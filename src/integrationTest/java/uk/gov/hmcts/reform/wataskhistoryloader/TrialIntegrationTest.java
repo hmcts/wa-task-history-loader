@@ -13,7 +13,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.ApplyStep;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.RollbackStep;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Target;
 import uk.gov.hmcts.reform.wataskhistoryloader.plan.PlanStep;
 import uk.gov.hmcts.reform.wataskhistoryloader.schema.WorkSchema;
 import uk.gov.hmcts.reform.wataskhistoryloader.snapshot.PrimaryTaskSnapshotStep;
@@ -69,9 +68,7 @@ class TrialIntegrationTest {
 
     @DynamicPropertySource
     static void databases(DynamicPropertyRegistry registry) {
-        ReplicaDatabase.connect(registry, SCHEMA, Target.LOCAL);
-        // Switched on when the application starts, to show that a trial leaves the replica read-only all the same.
-        registry.add("history-loader.apply.enabled", () -> true);
+        ReplicaDatabase.connect(registry, SCHEMA);
     }
 
     @BeforeEach
@@ -80,10 +77,7 @@ class TrialIntegrationTest {
         workSchema.create();
         properties.setGapStart(GAP_START);
         properties.setGapEnd(GAP_END);
-        properties.getApply().setTarget(Target.LOCAL);
-        // A trial needs no switch.
-        properties.getApply().setEnabled(false);
-        properties.getApply().setSkipReplicationCheck(false);
+        properties.getApply().setRealReplica(false);
         properties.getApply().setRebuildMode(LoaderProperties.RebuildMode.REPLACE);
         properties.getApply().setMaxTasks(0);
 
@@ -193,11 +187,9 @@ class TrialIntegrationTest {
     }
 
     @Test
-    void theReplicaIsRefusedAsTheTargetWhileTheWorkAreaHoldsATrial() {
+    void theRealReplicaIsRefusedWhileTheWorkAreaHoldsATrial() {
         trial();
-        properties.getApply().setTarget(Target.REPLICA);
-        properties.getApply().setEnabled(true);
-        properties.getApply().setSkipReplicationCheck(true);
+        properties.getApply().setRealReplica(true);
 
         assertThatThrownBy(() -> applyStep.run())
             .isInstanceOf(IllegalStateException.class)
@@ -205,7 +197,7 @@ class TrialIntegrationTest {
         // The dangerous one: the audit's update ids are other rows on the replica.
         assertThatThrownBy(() -> rollbackStep.run())
             .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("history-loader.apply.target=LOCAL");
+            .hasMessageContaining("history-loader.apply.real-replica=false");
 
         assertThat(work.queryForObject("select count(*) from " + SCHEMA + ".applied_task", Integer.class))
             .isEqualTo(2);

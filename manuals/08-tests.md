@@ -74,8 +74,8 @@ proves that no operation expects a work table on the replica.
 
 | Test class | Proves |
 |---|---|
-| `RestoreIntegrationTest` | A whole restore: a task the replica never received is rebuilt, a gap in an existing task is filled, a stale task row is brought up to date. Planning and applying twice adds nothing. A restore and its rollback create nothing on the replica. APPLY refuses the replica until it is switched on |
-| `TrialIntegrationTest` | A trial changes the local replica and leaves the replica exactly as it was. The replica refuses writes during a trial. The replica is refused as target while a trial is still applied |
+| `RestoreIntegrationTest` | A whole restore: a task the replica never received is rebuilt, a gap in an existing task is filled, a stale task row is brought up to date. Planning and applying twice adds nothing. A restore and its rollback create nothing on the replica |
+| `TrialIntegrationTest` | A trial changes the local replica and leaves the replica exactly as it was. The replica refuses writes during a trial. The real replica is refused while a trial is still applied |
 | `BacktestIntegrationTest` | A back-test scores the rebuilt rows against the hidden real rows for each action, and leaves every replica table exactly as it was |
 
 ## Where the reports are
