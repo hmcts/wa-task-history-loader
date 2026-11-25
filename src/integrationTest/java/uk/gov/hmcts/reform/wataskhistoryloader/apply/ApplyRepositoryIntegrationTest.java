@@ -95,7 +95,7 @@ class ApplyRepositoryIntegrationTest {
 
     private void applied(String taskId) {
         work.update("insert into " + SCHEMA + ".applied_task"
-                        + " (task_id, seeded, synced, rebuild_mode, task_assignments_before)"
-                        + " values (?, false, false, 'REPLACE', '[]')", taskId);
+                        + " (task_id, seeded, synced, task_assignments_before)"
+                        + " values (?, false, false, '[]')", taskId);
     }
 }

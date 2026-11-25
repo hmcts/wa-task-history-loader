@@ -94,10 +94,13 @@ create table if not exists applied_task (
   applied_at              timestamp not null default (now() at time zone 'utc'),
   seeded                  boolean   not null,
   synced                  boolean   not null,
-  rebuild_mode            text      not null,
   reportable_task_before  jsonb,
   task_assignments_before jsonb     not null
 );
+
+-- An earlier version of the tool could rebuild report records in two ways and noted here which one it used.
+-- Nothing read the note, ROLLBACK included, so a work area that version built loses only that.
+alter table applied_task drop column if exists rebuild_mode;
 
 create table if not exists applied_row (
   update_id integer primary key,

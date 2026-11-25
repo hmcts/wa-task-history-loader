@@ -73,7 +73,6 @@ class RestoreIntegrationTest {
         workSchema.create();
         properties.setGapStart(GAP_START);
         properties.setGapEnd(GAP_END);
-        properties.getApply().setRebuildMode(LoaderProperties.RebuildMode.REPLACE);
 
         // Intact history before the gap, from which the system user is learnt.
         LocalDateTime earlier = GAP_START.minusDays(1);

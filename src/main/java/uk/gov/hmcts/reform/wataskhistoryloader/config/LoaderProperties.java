@@ -71,17 +71,6 @@ public class LoaderProperties {
         NONE, SNAPSHOT, EXTRACT, PLAN, REPORT, APPLY, ROLLBACK, BACKTEST
     }
 
-    public enum RebuildMode {
-        /**
-         * Back up and delete a task's report records, then rebuild them from the completed history.
-         */
-        REPLACE,
-        /**
-         * Re-run the report functions over the existing records, as the product's own refresh does.
-         */
-        MERGE
-    }
-
     @Data
     public static class Calibration {
         /**
@@ -112,7 +101,6 @@ public class LoaderProperties {
          * and the replica itself is only read. True is the real replica.
          */
         private boolean realReplica;
-        private RebuildMode rebuildMode = RebuildMode.REPLACE;
         /**
          * How long a statement on the replica waits for a lock, a task's row held by replication above all,
          * before that task fails and is left for the next run.

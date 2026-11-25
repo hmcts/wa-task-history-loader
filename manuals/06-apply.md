@@ -44,7 +44,7 @@ flowchart TD
     A["Lock the task's row on the target"] --> B{"Is the task there, or absent,<br/>as the plan expected?"}
     B -- "no" --> S["SKIPPED_REPLICA_CHANGED<br/>nothing is touched"]
     B -- "yes" --> C["Remember the task's report records<br/>as they are now"]
-    C --> D["REPLACE mode: delete the report records"]
+    C --> D["Delete the report records"]
     D --> E["Insert the planned history rows<br/>with their original timestamps"]
     E --> F{"The task's row<br/>on the target is ..."}
     F -- "missing" --> G["Insert the primary's row.<br/>The target's own triggers write the last<br/>history row and build the report records"]
@@ -79,7 +79,6 @@ only inserts, updates and deletes rows in the replica's own `cft_task_db` tables
 | `REPLICA_DB_*` | Yes | The trial copies the replica's rows of each task to your machine first. Read access is enough |
 | `PRIMARY_DB_*` | Yes | For a task the replica never had, APPLY asks the primary whether it changed since the snapshot |
 | `LOADER_APPLY_MAX_TASKS` | Optional | Stop after this many tasks |
-| `LOADER_REBUILD_MODE` | Optional, default `REPLACE` | See [Rebuild mode](#rebuild-mode) |
 | `LOADER_APPLY_REAL_REPLICA` | Leave unset | Unset means trial |
 
 ### Run it
@@ -209,7 +208,6 @@ is the plan you just tried.
 |---|---|---|
 | `REPLICA_DB_*` | Yes | The login needs **write** access to the tables of `cft_task_db`. It does not need the right to create anything |
 | `PRIMARY_DB_*` | Yes | Read only: the check that a task has not changed since the snapshot |
-| `LOADER_REBUILD_MODE` | Optional, default `REPLACE` | See [Rebuild mode](#rebuild-mode) |
 
 Give the settings below on the command line of each run, not as exported variables.
 
@@ -283,16 +281,16 @@ order by failed_at desc;
 A failed task stays `PLANNED`, so the next APPLY tries it again. The usual cause is a task's row that
 replication held locked for more than five seconds.
 
-## Rebuild mode
+## Report records
 
-The report records (`reportable_task`, `task_assignments`) are computed from a task's history.
+The report records (`reportable_task`, `task_assignments`) are computed from a task's history. APPLY
+deletes a task's report records and builds them again from the completed history, because the report
+functions keep the first values they see (first assigned, wait time), and those came from the incomplete
+history.
 
-| `apply.rebuild-mode` | What it does | Result |
-|---|---|---|
-| `REPLACE` (default) | Deletes the task's report records and builds them again from the completed history | Correct values. But `task_assignments.assignment_id` and `reportable_task.update_id` change, and fields an older version of the report function left empty (`outcome`, `agent_name`) are filled in |
-| `MERGE` | Runs the report functions over the existing records, as the product's own refresh does | Ids stay. But values that were first computed from the incomplete history (first assigned, wait time) stay too |
-
-Decide with whoever consumes these tables.
+The values are correct afterwards. But `task_assignments.assignment_id` and `reportable_task.update_id`
+change, and fields an older version of the report function left empty (`outcome`, `agent_name`) are filled
+in. Tell whoever consumes these tables.
 
 ## Good to know
 

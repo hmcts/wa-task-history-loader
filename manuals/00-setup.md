@@ -135,7 +135,6 @@ The work database variables have working defaults. Leave them alone unless port 
 | `LOADER_BACKTEST_WORK_SCHEMA` | `task_history_backtest` | `history-loader.backtest-work-schema` | Schema that holds the work tables of a back-test |
 | `LOADER_COPY_TIMEOUT` | `1h` | `history-loader.copy-timeout` | How long one big read from the primary or replica may run. `0` means no limit |
 | `LOADER_APPLY_REAL_REPLICA` | `false` | `history-loader.apply.real-replica` | Where APPLY and ROLLBACK write: `false` is the local replica (trial), `true` the real replica |
-| `LOADER_REBUILD_MODE` | `REPLACE` | `history-loader.apply.rebuild-mode` | How report records are rebuilt: `REPLACE` or `MERGE`, see [APPLY](06-apply.md#rebuild-mode) |
 | `LOADER_APPLY_MAX_TASKS` | `0` | `history-loader.apply.max-tasks` | Stop APPLY after this many tasks. `0` means all |
 
 > **Tip.** Give the one dangerous switch, `apply.real-replica`, on the command line of the one run that

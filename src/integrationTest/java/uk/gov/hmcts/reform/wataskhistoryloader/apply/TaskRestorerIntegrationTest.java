@@ -9,7 +9,6 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import uk.gov.hmcts.reform.wataskhistoryloader.Application;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.RebuildMode;
 import uk.gov.hmcts.reform.wataskhistoryloader.schema.WorkSchema;
 import uk.gov.hmcts.reform.wataskhistoryloader.snapshot.PrimaryTaskSnapshotStep;
 import uk.gov.hmcts.reform.wataskhistoryloader.support.ReplicaDatabase;
@@ -34,8 +33,6 @@ import static uk.gov.hmcts.reform.wataskhistoryloader.apply.ApplyOutcome.INSERTE
 import static uk.gov.hmcts.reform.wataskhistoryloader.apply.ApplyOutcome.SEEDED;
 import static uk.gov.hmcts.reform.wataskhistoryloader.apply.ApplyOutcome.SKIPPED_REPLICA_CHANGED;
 import static uk.gov.hmcts.reform.wataskhistoryloader.apply.ApplyOutcome.SYNCED;
-import static uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.RebuildMode.MERGE;
-import static uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.RebuildMode.REPLACE;
 import static uk.gov.hmcts.reform.wataskhistoryloader.support.TaskChanges.SYSTEM_USER;
 import static uk.gov.hmcts.reform.wataskhistoryloader.support.TaskChanges.lost;
 import static uk.gov.hmcts.reform.wataskhistoryloader.support.TaskChanges.replicated;
@@ -119,7 +116,7 @@ class TaskRestorerIntegrationTest {
         plannedRow("arrived", "10:00:00", "Claim", ALICE, "ASSIGNED", ALICE, "SNAPSHOT", null, true);
         Map<String, List<Map<String, Object>>> before = state();
 
-        Map<ApplyOutcome, Integer> outcomes = applyPlanned(REPLACE);
+        Map<ApplyOutcome, Integer> outcomes = applyPlanned();
 
         assertThat(outcomes).isEqualTo(Map.of(SKIPPED_REPLICA_CHANGED, 1));
         assertThat(state()).isEqualTo(before);
@@ -133,7 +130,7 @@ class TaskRestorerIntegrationTest {
         plannedRow("vanished", "10:00:09", "Configure", SYSTEM_USER, "UNASSIGNED", null, "SNAPSHOT", null, true);
         Map<String, List<Map<String, Object>>> before = state();
 
-        Map<ApplyOutcome, Integer> outcomes = applyPlanned(REPLACE);
+        Map<ApplyOutcome, Integer> outcomes = applyPlanned();
 
         assertThat(outcomes).isEqualTo(Map.of(SKIPPED_REPLICA_CHANGED, 1));
         assertThat(state()).isEqualTo(before);
@@ -153,7 +150,7 @@ class TaskRestorerIntegrationTest {
         Map<String, Object> reportBefore = reportRow("broken");
         List<Map<String, Object>> assignmentsBefore = assignments("broken");
 
-        Map<ApplyOutcome, Integer> outcomes = applyPlanned(REPLACE);
+        Map<ApplyOutcome, Integer> outcomes = applyPlanned();
 
         assertThat(outcomes).isEqualTo(Map.of(FAILED, 1, SEEDED, 1));
         assertThat(work.queryForList("select task_id, step, message from %s.apply_failure".formatted(SCHEMA)))
@@ -182,7 +179,7 @@ class TaskRestorerIntegrationTest {
         snapshotStep.run();
         planLostUnclaimAndClaim("copied", baseId);
 
-        applyPlanned(REPLACE);
+        applyPlanned();
 
         assertThat(history("copied"))
             .extracting(row -> row.get("update_action"), row -> row.get("assignee"), row -> row.get("title"),
@@ -209,7 +206,7 @@ class TaskRestorerIntegrationTest {
         plannedRow("warned", "09:30:00.020", "Unclaim", ALICE, "UNASSIGNED", null, "BASE", baseId, false, false);
         plannedRow("warned", "10:00:00.030", "Claim", BOB, "ASSIGNED", BOB, "BASE", baseId, true, false);
 
-        applyPlanned(REPLACE);
+        applyPlanned();
 
         assertThat(replica.queryForList("""
             select update_action, title, has_warnings, notes -> 0 ->> 'code' as warning
@@ -223,70 +220,48 @@ class TaskRestorerIntegrationTest {
                 tuple("Claim", "title before the gap", true, "TA01"));
     }
 
-    // ------------------------------------------------------------------------------ rebuild modes
+    // ------------------------------------------------------------------------------ report records
 
     @Test
-    void mergeKeepsTheExistingReportRecordAndAssignmentIds() {
-        long baseId = presentTaskWithLostUnclaimAndClaim("merged");
+    void reportRecordAndAssignmentsAreBuiltAgainFromTheCompletedHistory() {
+        long baseId = presentTaskWithLostUnclaimAndClaim("rebuilt");
         snapshotStep.run();
-        planLostUnclaimAndClaim("merged", baseId);
-        Object reportUpdateId = reportRow("merged").get("update_id");
-        List<Object> assignmentIds = assignmentIds("merged");
+        planLostUnclaimAndClaim("rebuilt", baseId);
+        Object reportUpdateId = reportRow("rebuilt").get("update_id");
+        List<Object> assignmentIds = assignmentIds("rebuilt");
 
-        Map<ApplyOutcome, Integer> outcomes = applyPlanned(MERGE);
+        Map<ApplyOutcome, Integer> outcomes = applyPlanned();
 
         assertThat(outcomes).isEqualTo(Map.of(INSERTED, 1));
-        assertThat(history("merged")).extracting(row -> row.get("update_action"))
-            .containsExactly("Configure", "Claim", "Unclaim", "Claim", "Complete");
-        assertThat(reportRow("merged")).containsEntry("update_id", reportUpdateId);
-        assertThat(assignmentIds("merged")).containsAll(assignmentIds);
-    }
-
-    @Test
-    void replaceBuildsTheReportRecordAndAssignmentsAgainFromTheCompletedHistory() {
-        long baseId = presentTaskWithLostUnclaimAndClaim("replaced");
-        snapshotStep.run();
-        planLostUnclaimAndClaim("replaced", baseId);
-        Object reportUpdateId = reportRow("replaced").get("update_id");
-        List<Object> assignmentIds = assignmentIds("replaced");
-
-        Map<ApplyOutcome, Integer> outcomes = applyPlanned(REPLACE);
-
-        assertThat(outcomes).isEqualTo(Map.of(INSERTED, 1));
-        assertThat(count("cft_task_db.reportable_task", "replaced", replica)).isOne();
-        assertThat(reportRow("replaced")).containsEntry("number_of_reassignments", 1)
+        assertThat(count("cft_task_db.reportable_task", "rebuilt", replica)).isOne();
+        assertThat(reportRow("rebuilt")).containsEntry("number_of_reassignments", 1)
             .doesNotContainEntry("update_id", reportUpdateId);
-        assertThat(assignmentSummary("replaced")).containsExactly(
+        assertThat(assignmentSummary("rebuilt")).containsExactly(
             List.of(ALICE, ts("08:30:00"), ts("09:30:00.020")),
             List.of(BOB, ts("10:00:00.030"), ts("12:30:00")));
-        assertThat(assignmentIds("replaced")).doesNotContainAnyElementsOf(assignmentIds);
+        assertThat(assignmentIds("rebuilt")).doesNotContainAnyElementsOf(assignmentIds);
     }
 
     @Test
-    void bothRebuildModesKeepTheOriginalReportRecordsInTheAuditEvenWhenTheTaskIsAppliedTwice() {
-        for (RebuildMode mode : List.of(MERGE, REPLACE)) {
-            String taskId = "twice-" + mode.name().toLowerCase();
-            long baseId = presentTaskWithLostUnclaimAndClaim(taskId);
-            snapshotStep.run();
-            planLostUnclaimAndClaim(taskId, baseId);
-            final String reportOriginal = replica.queryForObject(
-                "select to_jsonb(r)::text from cft_task_db.reportable_task r where task_id = ?", String.class,
-                taskId);
-            final String assignmentsOriginal = replica.queryForObject("""
-                select jsonb_agg(to_jsonb(a) order by a.assignment_id)::text
-                from cft_task_db.task_assignments a where task_id = ?""", String.class, taskId);
+    void originalReportRecordsStayInTheAuditEvenWhenTheTaskIsAppliedTwice() {
+        long baseId = presentTaskWithLostUnclaimAndClaim("twice");
+        snapshotStep.run();
+        planLostUnclaimAndClaim("twice", baseId);
+        final String reportOriginal = replica.queryForObject(
+            "select to_jsonb(r)::text from cft_task_db.reportable_task r where task_id = 'twice'", String.class);
+        final String assignmentsOriginal = replica.queryForObject("""
+            select jsonb_agg(to_jsonb(a) order by a.assignment_id)::text
+            from cft_task_db.task_assignments a where task_id = 'twice'""", String.class);
 
-            applyPlanned(mode);
-            work.update("update %s.task_plan set status = 'PLANNED' where task_id = ?".formatted(SCHEMA), taskId);
-            applyPlanned(mode);
+        applyPlanned();
+        work.update("update %s.task_plan set status = 'PLANNED' where task_id = 'twice'".formatted(SCHEMA));
+        applyPlanned();
 
-            assertThat(work.queryForObject("""
-                select reportable_task_before = cast(? as jsonb) and task_assignments_before = cast(? as jsonb)
-                from %s.applied_task where task_id = ?""".formatted(SCHEMA),
-                                           Boolean.class, reportOriginal, assignmentsOriginal, taskId))
-                .as("original report records are the ones kept after applying twice in %s mode", mode)
-                .isTrue();
-        }
+        assertThat(work.queryForObject("""
+            select reportable_task_before = cast(? as jsonb) and task_assignments_before = cast(? as jsonb)
+            from %s.applied_task where task_id = 'twice'""".formatted(SCHEMA),
+                                       Boolean.class, reportOriginal, assignmentsOriginal))
+            .isTrue();
     }
 
     // ------------------------------------------------------------------------------ replica moved on
@@ -304,7 +279,7 @@ class TaskRestorerIntegrationTest {
         Map<String, Object> tasksRowBefore = replica.queryForMap(
             "select * from cft_task_db.tasks where task_id = 'moved-on'");
 
-        Map<ApplyOutcome, Integer> outcomes = applyPlanned(REPLACE);
+        Map<ApplyOutcome, Integer> outcomes = applyPlanned();
 
         assertThat(outcomes).isEqualTo(Map.of(INSERTED, 1));
         assertThat(replica.queryForMap("select * from cft_task_db.tasks where task_id = 'moved-on'"))
@@ -332,7 +307,7 @@ class TaskRestorerIntegrationTest {
         snapshotStep.run();
         planSeedFromSnapshot("seeded");
 
-        Map<ApplyOutcome, Integer> outcomes = applyPlanned(REPLACE);
+        Map<ApplyOutcome, Integer> outcomes = applyPlanned();
 
         assertThat(outcomes).isEqualTo(Map.of(SEEDED, 1));
         assertThat(replica.queryForMap("select * from cft_task_db.tasks where task_id = 'seeded'"))
@@ -362,7 +337,7 @@ class TaskRestorerIntegrationTest {
         planTask("synced", true, "PLANNED");
         plannedRow("synced", "10:00:00", "Claim", ALICE, "ASSIGNED", ALICE, "SNAPSHOT", null, true);
 
-        Map<ApplyOutcome, Integer> outcomes = applyPlanned(REPLACE);
+        Map<ApplyOutcome, Integer> outcomes = applyPlanned();
 
         assertThat(outcomes).isEqualTo(Map.of(SYNCED, 1));
         assertThat(replica.queryForMap("select * from cft_task_db.tasks where task_id = 'synced'"))
@@ -382,7 +357,7 @@ class TaskRestorerIntegrationTest {
         final List<Map<String, Object>> historyOriginal = history("rolled");
         final Map<String, Object> reportOriginal = reportRow("rolled");
         final List<Map<String, Object>> assignmentsOriginal = assignments("rolled");
-        applyPlanned(REPLACE);
+        applyPlanned();
         assertThat(history("rolled")).hasSize(5);
 
         assertThat(rollBackApplied()).isEqualTo(1);
@@ -401,7 +376,7 @@ class TaskRestorerIntegrationTest {
         long baseId = presentTaskWithLostUnclaimAndClaim("twice-rolled");
         snapshotStep.run();
         planLostUnclaimAndClaim("twice-rolled", baseId);
-        applyPlanned(REPLACE);
+        applyPlanned();
         rollBackApplied();
         Map<String, List<Map<String, Object>>> afterFirst = state();
 
@@ -415,7 +390,7 @@ class TaskRestorerIntegrationTest {
         newTaskWithLostConfigure("seeded");
         snapshotStep.run();
         planSeedFromSnapshot("seeded");
-        applyPlanned(REPLACE);
+        applyPlanned();
 
         assertThat(rollBackApplied()).isEqualTo(1);
 
@@ -437,7 +412,7 @@ class TaskRestorerIntegrationTest {
         planTask("synced", true, "PLANNED");
         plannedRow("synced", "09:30:00", "AddWarning", SYSTEM_USER, "UNASSIGNED", null, "BASE", baseId, false);
         plannedRow("synced", "10:00:00", "Claim", ALICE, "ASSIGNED", ALICE, "SNAPSHOT", null, true);
-        assertThat(applyPlanned(REPLACE)).isEqualTo(Map.of(SYNCED, 1));
+        assertThat(applyPlanned()).isEqualTo(Map.of(SYNCED, 1));
         assertThat(work.queryForList("select via from %s.applied_row where task_id = 'synced' order by via"
                                          .formatted(SCHEMA), String.class))
             .containsExactly("INSERT", "TRIGGER");
@@ -471,7 +446,7 @@ class TaskRestorerIntegrationTest {
         lost(Change.of("seed-changed", at("10:00:00"), "ASSIGNED", ALICE, "Claim", ALICE, at("13:00:00")));
         primary.update("delete from cft_task_db.tasks where task_id = 'seed-gone'");
 
-        Map<ApplyOutcome, Integer> outcomes = applyPlanned(REPLACE);
+        Map<ApplyOutcome, Integer> outcomes = applyPlanned();
 
         assertThat(outcomes).isEqualTo(Map.of(DEFERRED_CHANGED_SINCE_SNAPSHOT, 2, SEEDED, 1, INSERTED, 1));
         for (String taskId : List.of("seed-changed", "seed-gone")) {
@@ -507,7 +482,7 @@ class TaskRestorerIntegrationTest {
             other.setAutoCommit(false);
             other.createStatement().execute("select 1 from cft_task_db.tasks where task_id = 'locked' for update");
 
-            Map<ApplyOutcome, Integer> blocked = applyPlanned(REPLACE);
+            Map<ApplyOutcome, Integer> blocked = applyPlanned();
 
             assertThat(blocked).isEqualTo(Map.of(FAILED, 1));
             assertThat(work.queryForList("select task_id, step, message from %s.apply_failure".formatted(SCHEMA)))
@@ -520,7 +495,7 @@ class TaskRestorerIntegrationTest {
             other.commit();
         }
 
-        Map<ApplyOutcome, Integer> retried = applyPlanned(REPLACE);
+        Map<ApplyOutcome, Integer> retried = applyPlanned();
 
         assertThat(retried).isEqualTo(Map.of(INSERTED, 1));
         assertThat(history("locked")).hasSize(5);
@@ -568,10 +543,10 @@ class TaskRestorerIntegrationTest {
         plannedRow(taskId, "10:00:09", "Configure", SYSTEM_USER, "UNASSIGNED", null, "SNAPSHOT", null, true);
     }
 
-    private Map<ApplyOutcome, Integer> applyPlanned(RebuildMode mode) {
+    private Map<ApplyOutcome, Integer> applyPlanned() {
         Map<ApplyOutcome, Integer> outcomes = new EnumMap<>(ApplyOutcome.class);
         for (PlannedTask task : applyRepository.nextPlanned("", ApplyRepository.PAGE_SIZE)) {
-            outcomes.merge(taskRestorer.apply(task, mode), 1, Integer::sum);
+            outcomes.merge(taskRestorer.apply(task), 1, Integer::sum);
         }
         return outcomes;
     }

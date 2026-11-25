@@ -7,7 +7,6 @@ import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.PlannedTask.HistoryRows;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.RebuildMode;
 import uk.gov.hmcts.reform.wataskhistoryloader.schema.SettingRepository;
 
 import java.sql.ResultSet;
@@ -135,23 +134,20 @@ class ApplyRepository {
      * Records what was changed for a task. Report records are kept from the first time only, so they stay
      * the ones the task had before this tool touched it however often it is applied.
      */
-    void recordApplied(String taskId, ApplyResult result, RebuildMode rebuildMode) {
+    void recordApplied(String taskId, ApplyResult result) {
         workTransaction.executeWithoutResult(status -> {
             workJdbc.update("""
                 insert into applied_task
-                  (task_id, seeded, synced, rebuild_mode, reportable_task_before, task_assignments_before)
+                  (task_id, seeded, synced, reportable_task_before, task_assignments_before)
                 values
-                  (:taskId, :seeded, :synced, :rebuildMode,
-                   cast(:reportableTask as jsonb), cast(:taskAssignments as jsonb))
+                  (:taskId, :seeded, :synced, cast(:reportableTask as jsonb), cast(:taskAssignments as jsonb))
                 on conflict (task_id) do update
-                  set applied_at   = excluded.applied_at,
-                      synced       = applied_task.synced or excluded.synced,
-                      rebuild_mode = excluded.rebuild_mode""",
+                  set applied_at = excluded.applied_at,
+                      synced     = applied_task.synced or excluded.synced""",
                 new MapSqlParameterSource()
                     .addValue(TASK_ID, taskId)
                     .addValue("seeded", result.outcome() == ApplyOutcome.SEEDED)
                     .addValue("synced", result.outcome() == ApplyOutcome.SYNCED)
-                    .addValue("rebuildMode", rebuildMode.name())
                     .addValue("reportableTask", result.before().reportableTask(), Types.VARCHAR)
                     .addValue("taskAssignments", result.before().taskAssignments()));
             recordRows(taskId, result.insertedRows(), "INSERT");

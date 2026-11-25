@@ -247,8 +247,8 @@ class PlanRepositoryIntegrationTest {
         repository.save(List.of(new TaskPlan("t1", true, TaskPlan.Status.PLANNED,
             List.of(plannedRow("t1", "2026-11-05T09:30:00", "Claim", PlannedRow.Template.BASE, 1L, false)),
             List.of(new PlanIssue("t1", "issue", "CLAIM", LocalDateTime.parse("2026-11-05T09:30:00"))), null)));
-        work.update("insert into %s.applied_task (task_id, seeded, synced, rebuild_mode, task_assignments_before)"
-                        .formatted(SCHEMA) + " values ('t1', false, false, 'REPLACE', '[]')");
+        work.update("insert into %s.applied_task (task_id, seeded, synced, task_assignments_before)"
+                        .formatted(SCHEMA) + " values ('t1', false, false, '[]')");
 
         repository.clearPlan();
 

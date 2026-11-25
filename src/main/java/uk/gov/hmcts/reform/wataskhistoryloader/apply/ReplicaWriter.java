@@ -5,7 +5,6 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.util.function.SingletonSupplier;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.PlannedTask.HistoryRows;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.RebuildMode;
 import uk.gov.hmcts.reform.wataskhistoryloader.schema.SqlIdentifier;
 
 import java.sql.PreparedStatement;
@@ -107,19 +106,17 @@ class ReplicaWriter {
     /**
      * Restores one task's history and report records.
      */
-    ApplyResult apply(PlannedTask task, RebuildMode rebuildMode) {
+    ApplyResult apply(PlannedTask task) {
         String taskId = task.taskId();
-        ReplicaRow row = lock(task);
+        ReplicaRow row = lock(task); //Lock the task for update and checks if is missing from replica tasks table
         if ((row != ReplicaRow.MISSING) != task.onReplica()) {
             return ApplyResult.skipped();
         }
 
         ReportRecords before = reportRecords(taskId);
-        if (rebuildMode == RebuildMode.REPLACE) {
-            // The report functions keep the first values they see (first assigned, wait time). Values taken
-            // from an incomplete history would survive a plain re-run, so the records are built from nothing.
-            deleteReportRecords(taskId);
-        }
+        // The report functions keep the first values they see (first assigned, wait time). Values taken
+        // from an incomplete history would survive a plain re-run, so the records are built from nothing.
+        deleteReportRecords(taskId);
 
         List<Long> inserted = new ArrayList<>(insertHistory(task.historyRows()));
         List<Long> writtenByTriggers = List.of();

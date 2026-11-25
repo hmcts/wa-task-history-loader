@@ -8,7 +8,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.PlannedTask.HistoryRows;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.RebuildMode;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -104,16 +103,16 @@ class ApplyStepTest {
         when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of(T1, T2));
         when(applyRepository.nextPlanned("t2", PAGE)).thenReturn(List.of(T3));
         when(applyRepository.nextPlanned("t3", PAGE)).thenReturn(List.of());
-        when(taskRestorer.apply(any(), any())).thenReturn(ApplyOutcome.INSERTED);
+        when(taskRestorer.apply(any())).thenReturn(ApplyOutcome.INSERTED);
 
         step.run();
 
         InOrder order = inOrder(localReplicaCopier, taskRestorer);
         order.verify(localReplicaCopier).copy(List.of("t1", "t2"));
-        order.verify(taskRestorer).apply(T1, RebuildMode.REPLACE);
-        order.verify(taskRestorer).apply(T2, RebuildMode.REPLACE);
+        order.verify(taskRestorer).apply(T1);
+        order.verify(taskRestorer).apply(T2);
         order.verify(localReplicaCopier).copy(List.of("t3"));
-        order.verify(taskRestorer).apply(T3, RebuildMode.REPLACE);
+        order.verify(taskRestorer).apply(T3);
     }
 
     // ---------------------------------------------------------------- paging through the plan
@@ -123,15 +122,15 @@ class ApplyStepTest {
         when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of(T1, T2));
         when(applyRepository.nextPlanned("t2", PAGE)).thenReturn(List.of(T3));
         when(applyRepository.nextPlanned("t3", PAGE)).thenReturn(List.of());
-        when(taskRestorer.apply(any(), any())).thenReturn(ApplyOutcome.INSERTED);
+        when(taskRestorer.apply(any())).thenReturn(ApplyOutcome.INSERTED);
 
         step.run();
 
         InOrder order = inOrder(taskRestorer);
-        order.verify(taskRestorer).apply(T1, RebuildMode.REPLACE);
-        order.verify(taskRestorer).apply(T2, RebuildMode.REPLACE);
-        order.verify(taskRestorer).apply(T3, RebuildMode.REPLACE);
-        verify(taskRestorer, times(3)).apply(any(), any());
+        order.verify(taskRestorer).apply(T1);
+        order.verify(taskRestorer).apply(T2);
+        order.verify(taskRestorer).apply(T3);
+        verify(taskRestorer, times(3)).apply(any());
         verifyNoInteractions(localReplicaCopier);
     }
 
@@ -140,37 +139,25 @@ class ApplyStepTest {
         properties.getApply().setMaxTasks(3);
         when(applyRepository.nextPlanned("", 3)).thenReturn(List.of(T1, T2));
         when(applyRepository.nextPlanned("t2", 1)).thenReturn(List.of(T3));
-        when(taskRestorer.apply(any(), any())).thenReturn(ApplyOutcome.INSERTED);
+        when(taskRestorer.apply(any())).thenReturn(ApplyOutcome.INSERTED);
 
         step.run();
 
         verify(applyRepository, times(2)).nextPlanned(anyString(), anyInt());
-        verify(taskRestorer, times(3)).apply(any(), any());
-    }
-
-    @Test
-    void appliesWithTheConfiguredRebuildMode() {
-        properties.getApply().setRebuildMode(RebuildMode.MERGE);
-        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of(T1));
-        when(applyRepository.nextPlanned("t1", PAGE)).thenReturn(List.of());
-        when(taskRestorer.apply(T1, RebuildMode.MERGE)).thenReturn(ApplyOutcome.SYNCED);
-
-        step.run();
-
-        verify(taskRestorer).apply(T1, RebuildMode.MERGE);
+        verify(taskRestorer, times(3)).apply(any());
     }
 
     @Test
     void carriesOnAndFinishesNormallyWhenSomeTasksFailOrAreDeferred() {
         when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of(T1, T2, T3));
         when(applyRepository.nextPlanned("t3", PAGE)).thenReturn(List.of());
-        when(taskRestorer.apply(T1, RebuildMode.REPLACE)).thenReturn(ApplyOutcome.FAILED);
-        when(taskRestorer.apply(T2, RebuildMode.REPLACE)).thenReturn(ApplyOutcome.DEFERRED_CHANGED_SINCE_SNAPSHOT);
-        when(taskRestorer.apply(T3, RebuildMode.REPLACE)).thenReturn(ApplyOutcome.SEEDED);
+        when(taskRestorer.apply(T1)).thenReturn(ApplyOutcome.FAILED);
+        when(taskRestorer.apply(T2)).thenReturn(ApplyOutcome.DEFERRED_CHANGED_SINCE_SNAPSHOT);
+        when(taskRestorer.apply(T3)).thenReturn(ApplyOutcome.SEEDED);
 
         assertThatCode(() -> step.run()).doesNotThrowAnyException();
 
-        verify(taskRestorer).apply(T3, RebuildMode.REPLACE);
+        verify(taskRestorer).apply(T3);
     }
 
     private void runAsTrial() {

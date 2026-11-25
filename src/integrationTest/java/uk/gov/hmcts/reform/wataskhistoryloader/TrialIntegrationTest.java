@@ -78,7 +78,6 @@ class TrialIntegrationTest {
         properties.setGapStart(GAP_START);
         properties.setGapEnd(GAP_END);
         properties.getApply().setRealReplica(false);
-        properties.getApply().setRebuildMode(LoaderProperties.RebuildMode.REPLACE);
         properties.getApply().setMaxTasks(0);
 
         // The replica numbers its history far ahead of an empty local replica, as the real one does.

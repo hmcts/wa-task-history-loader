@@ -7,7 +7,6 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.RebuildMode;
 
 import java.util.Objects;
 
@@ -56,18 +55,18 @@ class TaskRestorer {
      * row is still the one that was read; if not, the task is taken out again and left for the next
      * snapshot. A change made after that question waits behind the uncommitted row and is applied normally.
      */
-    ApplyOutcome apply(PlannedTask task, RebuildMode rebuildMode) {
+    ApplyOutcome apply(PlannedTask task) {
         ApplyOutcome outcome;
         try {
             outcome = targetTransaction.execute(replica -> {
-                ApplyResult result = replicaWriter.apply(task, rebuildMode);
+                ApplyResult result = replicaWriter.apply(task);
                 if (result.outcome() == ApplyOutcome.SEEDED
                     && !primaryState.isUnchanged(task.taskId(), task.snapshotTime())) {
                     replica.setRollbackOnly();
                     return ApplyOutcome.DEFERRED_CHANGED_SINCE_SNAPSHOT;
                 }
                 if (result.outcome() != ApplyOutcome.SKIPPED_REPLICA_CHANGED) {
-                    applyRepository.recordApplied(task.taskId(), result, rebuildMode);
+                    applyRepository.recordApplied(task.taskId(), result);
                 }
                 return result.outcome();
             });

@@ -46,11 +46,11 @@ public class ApplyStep implements LoaderStep {
         int handled = 0;
         List<PlannedTask> tasks = applyRepository.nextPlanned("", pageSize(settings, handled));
         while (!tasks.isEmpty()) {
-            if (!realReplica) {
+            if (!realReplica) { // Sync the local replica with real replica with current records
                 localReplicaCopier.copy(tasks.stream().map(PlannedTask::taskId).toList());
             }
             for (PlannedTask task : tasks) {
-                outcomes.merge(taskRestorer.apply(task, settings.getRebuildMode()), 1, Integer::sum);
+                outcomes.merge(taskRestorer.apply(task), 1, Integer::sum);
             }
             handled += tasks.size();
             int next = pageSize(settings, handled);

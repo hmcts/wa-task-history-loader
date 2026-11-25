@@ -109,8 +109,10 @@ For each planned task, in one transaction on the replica:
    triggers then write the final history row and build the report records. If the replica's row is older
    than a change that was lost, update it the same way; columns only the replica has keep their value.
 5. Otherwise rebuild the report records with the replica's own `add_reportable_task` and
-   `add_task_assignments`. In the default `REPLACE` mode the old records are deleted first, because those
-   functions keep the first values they see (first assigned, wait time).
+   `add_task_assignments`. The old records are deleted first, because those functions keep the first
+   values they see (first assigned, wait time). So `task_assignments.assignment_id` and
+   `reportable_task.update_id` change, and fields an older version of the report function left empty
+   (`outcome`, `agent_name`) are filled in.
 
 Before the transaction commits, the audit is saved in the work database: every inserted `update_id` in
 `applied_row`, the task and its earlier report records in `applied_task`. The two databases cannot commit
@@ -330,7 +332,6 @@ rule; the event is certain, its time or user is an estimate).
 | Property | Default | Meaning |
 |---|---|---|
 | `history-loader.apply.real-replica` | `false` | Where `APPLY` and `ROLLBACK` write. `false` is the trial on the local replica; `true` is the real replica. |
-| `history-loader.apply.rebuild-mode` | `REPLACE` | `REPLACE` rebuilds report records from nothing: correct values, but `task_assignments.assignment_id` and `reportable_task.update_id` change, and fields an older version of the report function left empty (`outcome`, `agent_name`) are filled in. `MERGE` re-runs the report functions over the existing records as the product's own refresh does: ids stay, but values first set from incomplete history (first assigned, wait time, a wrongly timed assignment end) stay too. Decide with whoever consumes these tables. |
 | `history-loader.planning.include-warnings` | `true` | Rebuild `AddWarning` rows. They do not affect report records. |
 | `history-loader.planning.include-reconfiguration` | `true` | Rebuild `MarkForReconfigure` and reconfiguration `Configure` rows. |
 | `history-loader.planning.duplicate-creation-row` | `true` | Write a task's first row twice, as Task Management does. Reports count rows, so this keeps rebuilt tasks consistent with their neighbours. |

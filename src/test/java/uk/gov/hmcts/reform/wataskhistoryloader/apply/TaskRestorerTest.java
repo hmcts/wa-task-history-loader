@@ -11,7 +11,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.PlannedTask.HistoryRows;
-import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.RebuildMode;
 
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -61,13 +60,13 @@ class TaskRestorerTest {
     @Test
     void savesTheAuditBeforeTheReplicaCommits() {
         ApplyResult result = result(ApplyOutcome.INSERTED);
-        when(replicaWriter.apply(PLANNED, RebuildMode.REPLACE)).thenReturn(result);
+        when(replicaWriter.apply(PLANNED)).thenReturn(result);
 
-        assertThat(restorer.apply(PLANNED, RebuildMode.REPLACE)).isEqualTo(ApplyOutcome.INSERTED);
+        assertThat(restorer.apply(PLANNED)).isEqualTo(ApplyOutcome.INSERTED);
 
         InOrder order = inOrder(replicaWriter, applyRepository, replicaTransactions);
-        order.verify(replicaWriter).apply(PLANNED, RebuildMode.REPLACE);
-        order.verify(applyRepository).recordApplied(TASK_ID, result, RebuildMode.REPLACE);
+        order.verify(replicaWriter).apply(PLANNED);
+        order.verify(applyRepository).recordApplied(TASK_ID, result);
         order.verify(replicaTransactions).commit(replicaTransaction);
         assertThat(replicaTransaction.isRollbackOnly()).isFalse();
         verifyNoInteractions(primaryState);
@@ -75,9 +74,9 @@ class TaskRestorerTest {
 
     @Test
     void taskTheReplicaChangedSincePlanningIsNotRecorded() {
-        when(replicaWriter.apply(PLANNED, RebuildMode.MERGE)).thenReturn(ApplyResult.skipped());
+        when(replicaWriter.apply(PLANNED)).thenReturn(ApplyResult.skipped());
 
-        assertThat(restorer.apply(PLANNED, RebuildMode.MERGE)).isEqualTo(ApplyOutcome.SKIPPED_REPLICA_CHANGED);
+        assertThat(restorer.apply(PLANNED)).isEqualTo(ApplyOutcome.SKIPPED_REPLICA_CHANGED);
 
         verifyNoInteractions(applyRepository, primaryState);
     }
@@ -85,47 +84,46 @@ class TaskRestorerTest {
     @Test
     void createdTaskIsKeptWhenThePrimaryStillHasTheRowThatWasRead() {
         ApplyResult result = result(ApplyOutcome.SEEDED);
-        when(replicaWriter.apply(PLANNED, RebuildMode.REPLACE)).thenReturn(result);
+        when(replicaWriter.apply(PLANNED)).thenReturn(result);
         when(primaryState.isUnchanged(TASK_ID, SNAPSHOT_TIME)).thenReturn(true);
 
-        assertThat(restorer.apply(PLANNED, RebuildMode.REPLACE)).isEqualTo(ApplyOutcome.SEEDED);
+        assertThat(restorer.apply(PLANNED)).isEqualTo(ApplyOutcome.SEEDED);
 
-        verify(applyRepository).recordApplied(TASK_ID, result, RebuildMode.REPLACE);
+        verify(applyRepository).recordApplied(TASK_ID, result);
         assertThat(replicaTransaction.isRollbackOnly()).isFalse();
     }
 
     @Test
     void createdTaskIsTakenOutAgainAndDeferredWhenThePrimaryHasChangedIt() {
-        when(replicaWriter.apply(PLANNED, RebuildMode.REPLACE)).thenReturn(result(ApplyOutcome.SEEDED));
+        when(replicaWriter.apply(PLANNED)).thenReturn(result(ApplyOutcome.SEEDED));
         when(primaryState.isUnchanged(TASK_ID, SNAPSHOT_TIME)).thenReturn(false);
 
-        assertThat(restorer.apply(PLANNED, RebuildMode.REPLACE))
-            .isEqualTo(ApplyOutcome.DEFERRED_CHANGED_SINCE_SNAPSHOT);
+        assertThat(restorer.apply(PLANNED)).isEqualTo(ApplyOutcome.DEFERRED_CHANGED_SINCE_SNAPSHOT);
 
         assertThat(replicaTransaction.isRollbackOnly()).isTrue();
         verify(applyRepository).defer(TASK_ID);
-        verify(applyRepository, never()).recordApplied(any(), any(), any());
+        verify(applyRepository, never()).recordApplied(any(), any());
     }
 
     @Test
     void taskThatFailsIsRolledBackAndTheReasonRecorded() {
-        when(replicaWriter.apply(PLANNED, RebuildMode.REPLACE))
+        when(replicaWriter.apply(PLANNED))
             .thenThrow(new IllegalStateException("the history row the plan copies from no longer exists"));
 
-        assertThat(restorer.apply(PLANNED, RebuildMode.REPLACE)).isEqualTo(ApplyOutcome.FAILED);
+        assertThat(restorer.apply(PLANNED)).isEqualTo(ApplyOutcome.FAILED);
 
         verify(replicaTransactions).rollback(replicaTransaction);
         verify(applyRepository).recordFailure(
             TASK_ID, "APPLY", "the history row the plan copies from no longer exists");
-        verify(applyRepository, never()).recordApplied(any(), any(), any());
+        verify(applyRepository, never()).recordApplied(any(), any());
     }
 
     @Test
     void recordedReasonOfADatabaseFailureIsWhatTheDatabaseSaid() {
-        when(replicaWriter.apply(PLANNED, RebuildMode.REPLACE)).thenThrow(new CannotAcquireLockException(
+        when(replicaWriter.apply(PLANNED)).thenThrow(new CannotAcquireLockException(
             "PreparedStatementCallback; SQL [select ...]", new SQLException(LOCK_TIMEOUT)));
 
-        assertThat(restorer.apply(PLANNED, RebuildMode.REPLACE)).isEqualTo(ApplyOutcome.FAILED);
+        assertThat(restorer.apply(PLANNED)).isEqualTo(ApplyOutcome.FAILED);
 
         verify(applyRepository).recordFailure(TASK_ID, "APPLY", LOCK_TIMEOUT);
     }
