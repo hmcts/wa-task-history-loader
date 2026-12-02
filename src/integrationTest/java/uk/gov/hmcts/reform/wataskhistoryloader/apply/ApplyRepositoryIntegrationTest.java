@@ -17,7 +17,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * A work area serves the local replica or the real one, one at a time: its audit holds update ids of the
- * database APPLY wrote to, and on the other those are other rows.
+ * database APPLY wrote to, and on the other those are other rows. It also says how many tasks APPLY and ROLLBACK
+ * have ahead of them, which is what their progress is measured against.
  */
 @SpringBootTest(classes = Application.class)
 class ApplyRepositoryIntegrationTest {
@@ -91,6 +92,36 @@ class ApplyRepositoryIntegrationTest {
             .hasMessageContaining("APPLY to REPLICA")
             .hasMessageContaining("ROLLBACK with history-loader.apply.real-replica=true");
         assertThatCode(() -> applyRepository.claimFor(REAL)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void countsTheTasksApplyHasAheadWhichAreTheOnesItIsHandedPageByPage() {
+        planned("t1", "PLANNED");
+        planned("t2", "APPLIED");
+        planned("t3", "PLANNED");
+        planned("t4", "DEFERRED");
+
+        assertThat(applyRepository.countPlanned()).isEqualTo(2);
+        assertThat(applyRepository.nextPlanned("", ApplyRepository.PAGE_SIZE))
+            .extracting(PlannedTask::taskId).containsExactly("t1", "t3");
+    }
+
+    @Test
+    void countsTheTasksRollbackHasAheadWhichAreTheOnesInTheAudit() {
+        assertThat(applyRepository.countApplied()).isZero();
+
+        applied("t1");
+        applied("t2");
+
+        assertThat(applyRepository.countApplied()).isEqualTo(2);
+        assertThat(applyRepository.nextApplied("", ApplyRepository.PAGE_SIZE))
+            .extracting(AppliedTask::taskId).containsExactly("t1", "t2");
+    }
+
+    private void planned(String taskId, String status) {
+        work.update("insert into " + SCHEMA + ".primary_task (task_id, data) values (?, '{}')", taskId);
+        work.update("insert into " + SCHEMA + ".task_plan (task_id, on_replica, status, planned_rows)"
+                        + " values (?, true, ?, 0)", taskId, status);
     }
 
     private void applied(String taskId) {

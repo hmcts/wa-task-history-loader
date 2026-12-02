@@ -1,5 +1,6 @@
 package uk.gov.hmcts.reform.wataskhistoryloader.apply;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -8,6 +9,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
@@ -40,6 +42,8 @@ class RollbackStepTest {
     @Mock
     private TaskRestorer taskRestorer;
 
+    private final MovableClock clock = new MovableClock();
+    private final LogLines log = new LogLines();
     private LoaderProperties properties;
     private RollbackStep step;
 
@@ -47,7 +51,12 @@ class RollbackStepTest {
     void setUp() {
         properties = new LoaderProperties();
         properties.getApply().setRealReplica(true);
-        step = new RollbackStep(properties, applyRepository, taskRestorer);
+        step = new RollbackStep(properties, applyRepository, taskRestorer, clock);
+    }
+
+    @AfterEach
+    void tearDown() {
+        log.close();
     }
 
     @Test
@@ -159,6 +168,38 @@ class RollbackStepTest {
 
         verify(applyRepository, never()).claimFor(anyBoolean());
         verifyNoInteractions(taskRestorer);
+    }
+
+    @Test
+    void saysHowManyTasksThereAreToRollBackBeforeTheFirst() {
+        when(applyRepository.countApplied()).thenReturn(3);
+        when(applyRepository.nextApplied("", PAGE)).thenReturn(List.of());
+
+        step.run();
+
+        assertThat(log.lines().getFirst())
+            .isEqualTo("Rolling back on the real replica. Tasks to roll back: 3. Workers: 1");
+    }
+
+    @Test
+    void saysHowFarItIsWhileItWorksAndHowLongItTookAtTheEnd() {
+        when(applyRepository.countApplied()).thenReturn(3);
+        when(applyRepository.nextApplied("", PAGE)).thenReturn(List.of(T1, T2, T3));
+        when(applyRepository.nextApplied("t3", PAGE)).thenReturn(List.of());
+        when(taskRestorer.rollback(any())).thenAnswer(call -> {
+            clock.advance(Duration.ofSeconds(5));
+            return call.getArgument(0) != T2;
+        });
+
+        step.run();
+
+        assertThat(log.lines()).containsExactly(
+            "Rolling back on the real replica. Tasks to roll back: 3. Workers: 1",
+            "ROLLBACK: 2 of 3 tasks done (66.7%) in 10s. Speed: 0.2 tasks/s. About 5s left."
+                + " Outcomes so far: {ROLLED_BACK=1, FAILED=1}",
+            "Rolled back 2 tasks on the real replica in 15s",
+            "1 tasks could not be rolled back and still carry the applied rows. The reasons are in the"
+                + " apply_failure table.");
     }
 
     private static AppliedTask task(String taskId) {

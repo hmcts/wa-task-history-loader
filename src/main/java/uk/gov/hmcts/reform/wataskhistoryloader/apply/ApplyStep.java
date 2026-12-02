@@ -7,7 +7,7 @@ import uk.gov.hmcts.reform.wataskhistoryloader.LoaderStep;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties.Command;
 
-import java.util.EnumMap;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 
@@ -20,7 +20,7 @@ import java.util.Map;
  * local replica, which is first given the replica's own rows of each task, and the replica is only read.
  *
  * <p>The tasks of a page are spread over the {@link Workers}, and the next page is read once the whole page is
- * done.
+ * done. The log says how many tasks there are before the first, and {@link Progress} how far it is as it goes.
  */
 @Component
 @Slf4j
@@ -31,6 +31,7 @@ public class ApplyStep implements LoaderStep {
     private final ApplyRepository applyRepository;
     private final TaskRestorer taskRestorer;
     private final LocalReplicaCopier localReplicaCopier;
+    private final Clock clock;
 
     @Override
     public Command command() {
@@ -41,28 +42,34 @@ public class ApplyStep implements LoaderStep {
     public void run() {
         LoaderProperties.Apply settings = properties.getApply();
         boolean realReplica = settings.isRealReplica();
-        Map<ApplyOutcome, Integer> outcomes = new EnumMap<>(ApplyOutcome.class);
-        int handled = 0;
+        Progress<ApplyOutcome> progress;
         try (Workers workers = new Workers(settings.getWorkers(), "apply")) {
             applyRepository.claimFor(realReplica);
             taskRestorer.checkReplica();
-            log.info("Applying the plan to {}. Workers: {}", describe(realReplica), settings.getWorkers());
+            int planned = applyRepository.countPlanned();
+            int toApply = settings.getMaxTasks() > 0 ? Math.min(planned, settings.getMaxTasks()) : planned;
+            log.info("Applying the plan to {}. Tasks to apply: {}. Workers: {}",
+                     describe(realReplica), toApply, settings.getWorkers());
+            if (toApply < planned) {
+                log.info("{} tasks are planned. This run stops after {}, as history-loader.apply.max-tasks says.",
+                         planned, toApply);
+            }
+            progress = new Progress<>("APPLY", toApply, clock);
 
-            List<PlannedTask> tasks = applyRepository.nextPlanned("", pageSize(settings, handled));
+            List<PlannedTask> tasks = applyRepository.nextPlanned("", pageSize(settings, 0));
             while (!tasks.isEmpty()) {
                 if (!realReplica) { // Sync the local replica with real replica with current records
                     localReplicaCopier.copy(tasks.stream().map(PlannedTask::taskId).toList());
                 }
-                for (ApplyOutcome outcome : workers.process(tasks, taskRestorer::apply)) {
-                    outcomes.merge(outcome, 1, Integer::sum);
-                }
-                handled += tasks.size();
-                int next = pageSize(settings, handled);
+                workers.process(tasks, task -> progress.taskDone(taskRestorer.apply(task)));
+                int next = pageSize(settings, progress.done());
                 tasks = next == 0 ? List.of() : applyRepository.nextPlanned(tasks.getLast().taskId(), next);
             }
         }
 
-        log.info("Applied {} tasks to {}. Outcomes: {}", handled, describe(realReplica), outcomes);
+        Map<ApplyOutcome, Integer> outcomes = progress.outcomes();
+        log.info("Applied {} tasks to {} in {}. Outcomes: {}",
+                 progress.done(), describe(realReplica), progress.took(), outcomes);
         if (outcomes.containsKey(ApplyOutcome.FAILED)) {
             log.warn("{} tasks failed and were left untouched. The reasons are in the apply_failure table.",
                      outcomes.get(ApplyOutcome.FAILED));

@@ -107,12 +107,18 @@ The numbers are examples.
 
 ```text
 Running ROLLBACK in work schema task_history_restore
-Rolling back on the local replica (a trial; set history-loader.apply.real-replica=true for the real one). Workers: 1
-Rolled back 100 tasks on the local replica (a trial; set history-loader.apply.real-replica=true for the real one)
+Rolling back on the local replica (a trial; set history-loader.apply.real-replica=true for the real one). Tasks to roll back: 100. Workers: 1
+ROLLBACK: 62 of 100 tasks done (62.0%) in 10s. Speed: 6.2 tasks/s. About 6s left. Outcomes so far: {ROLLED_BACK=62}
+Rolled back 100 tasks on the local replica (a trial; set history-loader.apply.real-replica=true for the real one) in 16s
 Finished ROLLBACK
 ```
 
 On the real replica the lines say `on the real replica`.
+
+`Tasks to roll back` is the number of tasks in the audit. While it works, a `ROLLBACK:` line comes about
+every 10 seconds: how many tasks are done out of how many, the average speed since the start, and how long
+the rest takes at that speed. `Outcomes so far` counts the tasks rolled back and, if there are any, the
+ones that `FAILED`. The lines read the same way as [APPLY's](06-apply.md#what-you-should-see).
 
 ## Check the result
 

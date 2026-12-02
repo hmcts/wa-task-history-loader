@@ -1,5 +1,6 @@
 package uk.gov.hmcts.reform.wataskhistoryloader.apply;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -10,6 +11,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.PlannedTask.HistoryRows;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.CyclicBarrier;
@@ -45,6 +47,8 @@ class ApplyStepTest {
     @Mock
     private LocalReplicaCopier localReplicaCopier;
 
+    private final MovableClock clock = new MovableClock();
+    private final LogLines log = new LogLines();
     private LoaderProperties properties;
     private ApplyStep step;
 
@@ -52,7 +56,12 @@ class ApplyStepTest {
     void setUp() {
         properties = new LoaderProperties();
         properties.getApply().setRealReplica(true);
-        step = new ApplyStep(properties, applyRepository, taskRestorer, localReplicaCopier);
+        step = new ApplyStep(properties, applyRepository, taskRestorer, localReplicaCopier, clock);
+    }
+
+    @AfterEach
+    void tearDown() {
+        log.close();
     }
 
     @Test
@@ -227,6 +236,69 @@ class ApplyStepTest {
 
         verify(applyRepository, never()).claimFor(anyBoolean());
         nothingWasApplied();
+    }
+
+    // ---------------------------------------------------------------- what the log says
+
+    @Test
+    void saysHowManyTasksThereAreToApplyBeforeTheFirst() {
+        when(applyRepository.countPlanned()).thenReturn(3);
+        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of());
+
+        step.run();
+
+        assertThat(log.lines().getFirst())
+            .isEqualTo("Applying the plan to the real replica. Tasks to apply: 3. Workers: 1");
+    }
+
+    @Test
+    void saysWhenMaxTasksStopsTheRunBeforeThePlanIsDone() {
+        properties.getApply().setMaxTasks(2);
+        when(applyRepository.countPlanned()).thenReturn(3);
+        when(applyRepository.nextPlanned("", 2)).thenReturn(List.of());
+
+        step.run();
+
+        assertThat(log.lines()).startsWith(
+            "Applying the plan to the real replica. Tasks to apply: 2. Workers: 1",
+            "3 tasks are planned. This run stops after 2, as history-loader.apply.max-tasks says.");
+    }
+
+    @Test
+    void saysHowFarItIsWhileItWorksAndHowLongItTookAtTheEnd() {
+        when(applyRepository.countPlanned()).thenReturn(3);
+        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of(T1, T2, T3));
+        when(applyRepository.nextPlanned("t3", PAGE)).thenReturn(List.of());
+        when(taskRestorer.apply(any())).thenAnswer(call -> {
+            clock.advance(Duration.ofSeconds(5));
+            return ApplyOutcome.INSERTED;
+        });
+
+        step.run();
+
+        assertThat(log.lines()).containsExactly(
+            "Applying the plan to the real replica. Tasks to apply: 3. Workers: 1",
+            "APPLY: 2 of 3 tasks done (66.7%) in 10s. Speed: 0.2 tasks/s. About 5s left."
+                + " Outcomes so far: {INSERTED=2}",
+            "Applied 3 tasks to the real replica in 15s. Outcomes: {INSERTED=3}");
+    }
+
+    @Test
+    void countsEveryOutcomeAndWarnsAboutTheTasksLeftUntouched() {
+        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of(T1, T2, T3));
+        when(applyRepository.nextPlanned("t3", PAGE)).thenReturn(List.of());
+        when(taskRestorer.apply(T1)).thenReturn(ApplyOutcome.FAILED);
+        when(taskRestorer.apply(T2)).thenReturn(ApplyOutcome.DEFERRED_CHANGED_SINCE_SNAPSHOT);
+        when(taskRestorer.apply(T3)).thenReturn(ApplyOutcome.SEEDED);
+
+        step.run();
+
+        assertThat(log.lines()).endsWith(
+            "Applied 3 tasks to the real replica in 0s."
+                + " Outcomes: {SEEDED=1, DEFERRED_CHANGED_SINCE_SNAPSHOT=1, FAILED=1}",
+            "1 tasks failed and were left untouched. The reasons are in the apply_failure table.",
+            "1 tasks changed on the primary after the snapshot. Run SNAPSHOT, EXTRACT, PLAN and APPLY again to"
+                + " pick them up.");
     }
 
     private void runAsTrial() {

@@ -131,10 +131,31 @@ The numbers are examples.
 
 ```text
 Running APPLY in work schema task_history_restore
-Applying the plan to the local replica (a trial; set history-loader.apply.real-replica=true for the real one). Workers: 1
-Applied 100 tasks to the local replica (a trial; set history-loader.apply.real-replica=true for the real one). Outcomes: {INSERTED=9, SEEDED=38, SYNCED=53}
+Applying the plan to the local replica (a trial; set history-loader.apply.real-replica=true for the real one). Tasks to apply: 100. Workers: 1
+41250 tasks are planned. This run stops after 100, as history-loader.apply.max-tasks says.
+APPLY: 31 of 100 tasks done (31.0%) in 10s. Speed: 3.1 tasks/s. About 22s left. Outcomes so far: {INSERTED=3, SEEDED=12, SYNCED=16}
+APPLY: 64 of 100 tasks done (64.0%) in 20s. Speed: 3.2 tasks/s. About 11s left. Outcomes so far: {INSERTED=6, SEEDED=25, SYNCED=33}
+APPLY: 97 of 100 tasks done (97.0%) in 30s. Speed: 3.2 tasks/s. About 0s left. Outcomes so far: {INSERTED=9, SEEDED=37, SYNCED=51}
+Applied 100 tasks to the local replica (a trial; set history-loader.apply.real-replica=true for the real one) in 31s. Outcomes: {INSERTED=9, SEEDED=38, SYNCED=53}
 Finished APPLY
 ```
+
+How to read it:
+
+| Line | Tells you |
+|---|---|
+| `Tasks to apply: 100` | How many tasks this run has ahead of it: the tasks still `PLANNED`, or `max-tasks` if that is fewer |
+| `41250 tasks are planned. This run stops after 100` | Only with `max-tasks`: how much of the plan is left for later runs |
+| `APPLY: 31 of 100 tasks done (31.0%) in 10s` | Where it is now. A line like this comes about every 10 seconds |
+| `Speed: 3.1 tasks/s` | The average since the run started, all workers together |
+| `About 22s left` | The tasks left at that speed. It is rough at first and settles as the run goes on |
+| `Outcomes so far` | The tasks done, counted as in [Outcomes](#outcomes). A `FAILED` count that keeps growing is a reason to stop and look |
+| `Applied 100 tasks ... in 31s` | The run is over, and how long it took |
+
+A task that fails also gets a line of its own, with the reason, the moment it fails.
+
+In a trial the speed includes copying each 100 tasks from the replica to your machine, so it says little
+about the speed of the real run.
 
 ### Look at the result
 

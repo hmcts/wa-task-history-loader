@@ -72,6 +72,15 @@ class ApplyRepository {
         order by t.task_id
         limit :limit""";
 
+    /**
+     * Counts what {@link #PLANNED_TASKS} hands out, so it has the same join and the same filter.
+     */
+    private static final String COUNT_PLANNED = """
+        select count(*)
+        from task_plan t
+        join primary_task s on s.task_id = t.task_id
+        where t.status = 'PLANNED'""";
+
     private static final String APPLIED_TASKS = """
         select a.task_id, a.seeded, a.reportable_task_before, a.task_assignments_before,
                array(select r.update_id::bigint from applied_row r
@@ -120,6 +129,25 @@ class ApplyRepository {
 
     private boolean holdsAppliedWork() {
         return Boolean.TRUE.equals(workJdbc.queryForObject(HOLDS_APPLIED_WORK, Map.of(), Boolean.class));
+    }
+
+    /**
+     * How many tasks are waiting to be applied: what APPLY has ahead of it, unless it is told to stop sooner.
+     */
+    int countPlanned() {
+        return count(COUNT_PLANNED);
+    }
+
+    /**
+     * How many tasks the audit lists: what ROLLBACK has ahead of it.
+     */
+    int countApplied() {
+        return count("select count(*) from applied_task");
+    }
+
+    private int count(String sql) {
+        Integer count = workJdbc.queryForObject(sql, Map.of(), Integer.class);
+        return count == null ? 0 : count;
     }
 
     List<PlannedTask> nextPlanned(String afterTaskId, int limit) {
