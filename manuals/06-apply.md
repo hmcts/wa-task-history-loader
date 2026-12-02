@@ -79,6 +79,7 @@ only inserts, updates and deletes rows in the replica's own `cft_task_db` tables
 | `REPLICA_DB_*` | Yes | The trial copies the replica's rows of each task to your machine first. Read access is enough |
 | `PRIMARY_DB_*` | Yes | For a task the replica never had, APPLY asks the primary whether it changed since the snapshot |
 | `LOADER_APPLY_MAX_TASKS` | Optional | Stop after this many tasks |
+| `LOADER_APPLY_WORKERS` | Optional | How many tasks to work on at once. Default 1. See [Workers](#workers) |
 | `LOADER_APPLY_REAL_REPLICA` | Leave unset | Unset means trial |
 
 ### Run it
@@ -115,7 +116,7 @@ sequenceDiagram
         L->>R: read these tasks' rows, history and report records
         R-->>L: rows as JSON, in one statement
         L->>C: replace what the local replica holds for these tasks
-        L->>C: apply the plan, task by task
+        L->>C: apply the plan, one task per worker at a time
         L->>W: save the audit
     end
 ```
@@ -130,7 +131,7 @@ The numbers are examples.
 
 ```text
 Running APPLY in work schema task_history_restore
-Applying the plan to the local replica (a trial; set history-loader.apply.real-replica=true for the real one)
+Applying the plan to the local replica (a trial; set history-loader.apply.real-replica=true for the real one). Workers: 1
 Applied 100 tasks to the local replica (a trial; set history-loader.apply.real-replica=true for the real one). Outcomes: {INSERTED=9, SEEDED=38, SYNCED=53}
 Finished APPLY
 ```
@@ -200,7 +201,7 @@ is the plan you just tried.
 - [ ] The trial looked right, has been rolled back, and PLAN has run again.
 - [ ] Replication is running again and has caught up.
 - [ ] You run the tool from a machine close to the replica. APPLY talks to the replica about ten times
-  per task. Over a slow link expect a few tasks per second.
+  per task. Over a slow link expect a few tasks per second per worker, see [Workers](#workers).
 
 ### Environment variables
 
@@ -215,6 +216,7 @@ Give the settings below on the command line of each run, not as exported variabl
 |---|---|
 | `--history-loader.apply.real-replica=true` | Write to the real replica |
 | `--history-loader.apply.max-tasks=100` | Stop after 100 tasks |
+| `--history-loader.apply.workers=4` | Work on 4 tasks at once. See [Workers](#workers) |
 
 ### Run it
 
@@ -257,6 +259,32 @@ flowchart LR
 ```
 
 A repeat round adds nothing for tasks that are already restored.
+
+## Workers
+
+APPLY works on one task at a time unless told otherwise. Over a link to Azure most of a task's time is
+spent waiting: about ten round trips to the replica and one to the primary, one after the other. With
+`apply.workers=N` it works on N tasks at once, each in its own transaction on its own connection, so
+while the network is what holds it back it gets nearly N times faster.
+
+What stays the same:
+
+- Each task is one transaction that locks only that task's rows. Two workers never get the same task,
+  and tasks on different workers do not wait for each other.
+- The audit is saved before each task commits, so ROLLBACK covers every task that was kept. If the tool
+  dies, up to N tasks can be cut off halfway instead of one. A new PLAN or a ROLLBACK puts them right.
+- The next 100 tasks are read once the whole page is done.
+
+What changes:
+
+- **The replica takes N times the load.** Each task fires the replica's triggers, which rebuild report
+  records in tables with many indexes, while replication writes to the same replica and reports read from
+  it. Start with 4 and watch replication lag. Go higher only if it stays low.
+- Each worker holds a connection to the replica, and one to the primary, until its task commits. Every
+  connection pool gets at least as many connections as there are workers.
+- Tasks commit in the order they finish, so new `update_id` numbers no longer follow task order. The
+  replica's report functions order a task's history by `updated`, not `update_id`.
+- [ROLLBACK](07-rollback.md) uses the same setting and works the same way.
 
 ## Outcomes
 

@@ -18,6 +18,9 @@ import java.util.Map;
  *
  * <p>Unless history-loader.apply.real-replica is true, this is a trial: the same changes are made to the
  * local replica, which is first given the replica's own rows of each task, and the replica is only read.
+ *
+ * <p>The tasks of a page are spread over the {@link Workers}, and the next page is read once the whole page is
+ * done.
  */
 @Component
 @Slf4j
@@ -38,23 +41,25 @@ public class ApplyStep implements LoaderStep {
     public void run() {
         LoaderProperties.Apply settings = properties.getApply();
         boolean realReplica = settings.isRealReplica();
-        applyRepository.claimFor(realReplica);
-        taskRestorer.checkReplica();
-        log.info("Applying the plan to {}", describe(realReplica));
-
         Map<ApplyOutcome, Integer> outcomes = new EnumMap<>(ApplyOutcome.class);
         int handled = 0;
-        List<PlannedTask> tasks = applyRepository.nextPlanned("", pageSize(settings, handled));
-        while (!tasks.isEmpty()) {
-            if (!realReplica) { // Sync the local replica with real replica with current records
-                localReplicaCopier.copy(tasks.stream().map(PlannedTask::taskId).toList());
+        try (Workers workers = new Workers(settings.getWorkers(), "apply")) {
+            applyRepository.claimFor(realReplica);
+            taskRestorer.checkReplica();
+            log.info("Applying the plan to {}. Workers: {}", describe(realReplica), settings.getWorkers());
+
+            List<PlannedTask> tasks = applyRepository.nextPlanned("", pageSize(settings, handled));
+            while (!tasks.isEmpty()) {
+                if (!realReplica) { // Sync the local replica with real replica with current records
+                    localReplicaCopier.copy(tasks.stream().map(PlannedTask::taskId).toList());
+                }
+                for (ApplyOutcome outcome : workers.process(tasks, taskRestorer::apply)) {
+                    outcomes.merge(outcome, 1, Integer::sum);
+                }
+                handled += tasks.size();
+                int next = pageSize(settings, handled);
+                tasks = next == 0 ? List.of() : applyRepository.nextPlanned(tasks.getLast().taskId(), next);
             }
-            for (PlannedTask task : tasks) {
-                outcomes.merge(taskRestorer.apply(task), 1, Integer::sum);
-            }
-            handled += tasks.size();
-            int next = pageSize(settings, handled);
-            tasks = next == 0 ? List.of() : applyRepository.nextPlanned(tasks.getLast().taskId(), next);
         }
 
         log.info("Applied {} tasks to {}. Outcomes: {}", handled, describe(realReplica), outcomes);

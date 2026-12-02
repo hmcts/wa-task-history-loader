@@ -13,6 +13,8 @@ import java.util.List;
  * Undoes APPLY: removes every history row it added and puts the report records back as they were, working
  * from the audit in the work database. Run PLAN again afterwards; the stored plan no longer matches the replica.
  * It works on the database APPLY wrote to, the real replica or the local replica of a trial, and on no other.
+ *
+ * <p>The tasks of a page are spread over the {@link Workers}, as in APPLY.
  */
 @Component
 @Slf4j
@@ -31,21 +33,25 @@ public class RollbackStep implements LoaderStep {
     @Override
     public void run() {
         boolean realReplica = properties.getApply().isRealReplica();
-        applyRepository.claimFor(realReplica);
-        taskRestorer.checkReplica();
-
         int rolledBack = 0;
         int failed = 0;
-        List<AppliedTask> tasks = applyRepository.nextApplied("", ApplyRepository.PAGE_SIZE);
-        while (!tasks.isEmpty()) {
-            for (AppliedTask task : tasks) {
-                if (taskRestorer.rollback(task)) {
-                    rolledBack++;
-                } else {
-                    failed++;
+        try (Workers workers = new Workers(properties.getApply().getWorkers(), "rollback")) {
+            applyRepository.claimFor(realReplica);
+            taskRestorer.checkReplica();
+            log.info("Rolling back on {}. Workers: {}", ApplyStep.describe(realReplica),
+                     properties.getApply().getWorkers());
+
+            List<AppliedTask> tasks = applyRepository.nextApplied("", ApplyRepository.PAGE_SIZE);
+            while (!tasks.isEmpty()) {
+                for (boolean done : workers.process(tasks, taskRestorer::rollback)) {
+                    if (done) {
+                        rolledBack++;
+                    } else {
+                        failed++;
+                    }
                 }
+                tasks = applyRepository.nextApplied(tasks.getLast().taskId(), ApplyRepository.PAGE_SIZE);
             }
-            tasks = applyRepository.nextApplied(tasks.getLast().taskId(), ApplyRepository.PAGE_SIZE);
         }
         log.info("Rolled back {} tasks on {}", rolledBack, ApplyStep.describe(realReplica));
         if (failed > 0) {

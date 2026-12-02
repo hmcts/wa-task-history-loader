@@ -168,7 +168,7 @@ The full list with defaults is in [Setup](00-setup.md#environment-variables).
 | Replica | `REPLICA_DB_HOST`, `REPLICA_DB_PORT`, `REPLICA_DB_NAME`, `REPLICA_DB_USERNAME`, `REPLICA_DB_PASSWORD`, `REPLICA_DB_OPTIONS` | PLAN, BACKTEST, APPLY, ROLLBACK on the replica |
 | App Insights | `APP_INSIGHTS_APP_ID`, and `APP_INSIGHTS_API_KEY` or `APP_INSIGHTS_BEARER_TOKEN` | EXTRACT, BACKTEST |
 | Work database | `WORK_DB_HOST`, `WORK_DB_PORT`, `WORK_DB_NAME`, `WORK_DB_USERNAME`, `WORK_DB_PASSWORD` | All. The defaults work |
-| Behaviour | `LOADER_COMMAND`, `LOADER_AS_OF`, `LOADER_WORK_SCHEMA`, `LOADER_BACKTEST_WORK_SCHEMA`, `LOADER_COPY_TIMEOUT`, `LOADER_APPLY_REAL_REPLICA`, `LOADER_APPLY_MAX_TASKS` | See each manual |
+| Behaviour | `LOADER_COMMAND`, `LOADER_AS_OF`, `LOADER_WORK_SCHEMA`, `LOADER_BACKTEST_WORK_SCHEMA`, `LOADER_COPY_TIMEOUT`, `LOADER_APPLY_REAL_REPLICA`, `LOADER_APPLY_MAX_TASKS`, `LOADER_APPLY_WORKERS` | See each manual |
 
 The gap dates have no environment variable. They are set in `application.yaml` or on the command line,
 see [The gap dates](00-setup.md#the-gap-dates).

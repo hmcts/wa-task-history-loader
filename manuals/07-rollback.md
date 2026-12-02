@@ -74,6 +74,10 @@ Two things stay as APPLY left them, on purpose.
 |---|---|---|
 | `REPLICA_DB_*` | Yes | The login needs write access to the tables of `cft_task_db` |
 
+In either mode, `LOADER_APPLY_WORKERS` (or `--history-loader.apply.workers`) sets how many tasks are rolled
+back at once, 1 unless set. It works as it does for APPLY, load on the replica included, see
+[APPLY: Workers](06-apply.md#workers).
+
 The primary and App Insights are not contacted in either mode.
 
 ## Run it
@@ -103,11 +107,12 @@ The numbers are examples.
 
 ```text
 Running ROLLBACK in work schema task_history_restore
+Rolling back on the local replica (a trial; set history-loader.apply.real-replica=true for the real one). Workers: 1
 Rolled back 100 tasks on the local replica (a trial; set history-loader.apply.real-replica=true for the real one)
 Finished ROLLBACK
 ```
 
-On the real replica the line ends with `on the replica`.
+On the real replica the lines say `on the real replica`.
 
 ## Check the result
 

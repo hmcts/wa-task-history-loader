@@ -136,6 +136,7 @@ The work database variables have working defaults. Leave them alone unless port 
 | `LOADER_COPY_TIMEOUT` | `1h` | `history-loader.copy-timeout` | How long one big read from the primary or replica may run. `0` means no limit |
 | `LOADER_APPLY_REAL_REPLICA` | `false` | `history-loader.apply.real-replica` | Where APPLY and ROLLBACK write: `false` is the local replica (trial), `true` the real replica |
 | `LOADER_APPLY_MAX_TASKS` | `0` | `history-loader.apply.max-tasks` | Stop APPLY after this many tasks. `0` means all |
+| `LOADER_APPLY_WORKERS` | `1` | `history-loader.apply.workers` | How many tasks APPLY and ROLLBACK work on at once. See [APPLY: Workers](06-apply.md#workers) |
 
 > **Tip.** Give the one dangerous switch, `apply.real-replica`, on the command line of the one run that
 > needs it. An `export LOADER_APPLY_REAL_REPLICA=true` stays in the terminal and applies to every later

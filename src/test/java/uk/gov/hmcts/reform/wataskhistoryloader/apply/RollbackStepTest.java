@@ -9,11 +9,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
@@ -125,6 +128,37 @@ class RollbackStepTest {
         step.run();
 
         verify(taskRestorer, never()).rollback(any());
+    }
+
+    @Test
+    void workersRollBackTheTasksOfAPageAtTheSameTimeEachOnce() {
+        properties.getApply().setWorkers(3);
+        when(applyRepository.nextApplied("", PAGE)).thenReturn(List.of(T1, T2, T3));
+        when(applyRepository.nextApplied("t3", PAGE)).thenReturn(List.of());
+        // Each task waits until all three are in progress, which only happens if they run side by side.
+        CyclicBarrier allThreeAtOnce = new CyclicBarrier(3);
+        when(taskRestorer.rollback(any())).thenAnswer(call -> {
+            allThreeAtOnce.await(5, TimeUnit.SECONDS);
+            return true;
+        });
+
+        step.run();
+
+        verify(taskRestorer).rollback(T1);
+        verify(taskRestorer).rollback(T2);
+        verify(taskRestorer).rollback(T3);
+    }
+
+    @Test
+    void refusesToRunWithoutAWorker() {
+        properties.getApply().setWorkers(0);
+
+        assertThatThrownBy(() -> step.run())
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("history-loader.apply.workers must be at least 1");
+
+        verify(applyRepository, never()).claimFor(anyBoolean());
+        verifyNoInteractions(taskRestorer);
     }
 
     private static AppliedTask task(String taskId) {

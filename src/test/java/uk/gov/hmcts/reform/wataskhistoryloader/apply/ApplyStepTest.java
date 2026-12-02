@@ -6,16 +6,20 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 import uk.gov.hmcts.reform.wataskhistoryloader.apply.PlannedTask.HistoryRows;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
@@ -158,6 +162,71 @@ class ApplyStepTest {
         assertThatCode(() -> step.run()).doesNotThrowAnyException();
 
         verify(taskRestorer).apply(T3);
+    }
+
+    // ---------------------------------------------------------------- workers
+
+    @Test
+    void appliesOneTaskAtATimeUnlessMoreWorkersAreAskedFor() {
+        assertThat(new LoaderProperties().getApply().getWorkers()).isEqualTo(1);
+    }
+
+    @Test
+    void workersApplyTheTasksOfAPageAtTheSameTimeEachOnce() {
+        properties.getApply().setWorkers(3);
+        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of(T1, T2, T3));
+        when(applyRepository.nextPlanned("t3", PAGE)).thenReturn(List.of());
+        // Each task waits until all three are in progress, which only happens if they run side by side.
+        CyclicBarrier allThreeAtOnce = new CyclicBarrier(3);
+        when(taskRestorer.apply(any())).thenAnswer(call -> {
+            allThreeAtOnce.await(5, TimeUnit.SECONDS);
+            return ApplyOutcome.SEEDED;
+        });
+
+        step.run();
+
+        verify(taskRestorer).apply(T1);
+        verify(taskRestorer).apply(T2);
+        verify(taskRestorer).apply(T3);
+    }
+
+    @Test
+    void readsTheNextPageOnlyOnceEveryTaskOfThePageIsDone() {
+        properties.getApply().setWorkers(2);
+        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of(T1, T2));
+        when(applyRepository.nextPlanned("t2", PAGE)).thenReturn(List.of());
+        when(taskRestorer.apply(any())).thenReturn(ApplyOutcome.INSERTED);
+
+        step.run();
+
+        InOrder order = inOrder(taskRestorer, applyRepository);
+        order.verify(taskRestorer, times(2)).apply(any());
+        order.verify(applyRepository).nextPlanned("t2", PAGE);
+    }
+
+    @Test
+    void stopsWhenSomethingOtherThanTheTaskFails() {
+        properties.getApply().setWorkers(2);
+        DataAccessResourceFailureException workDatabaseGone = new DataAccessResourceFailureException("gone");
+        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of(T1, T2));
+        when(taskRestorer.apply(T1)).thenThrow(workDatabaseGone);
+        when(taskRestorer.apply(T2)).thenReturn(ApplyOutcome.INSERTED);
+
+        assertThatThrownBy(() -> step.run()).isSameAs(workDatabaseGone);
+
+        verify(applyRepository, never()).nextPlanned("t2", PAGE);
+    }
+
+    @Test
+    void refusesToRunWithoutAWorker() {
+        properties.getApply().setWorkers(0);
+
+        assertThatThrownBy(() -> step.run())
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("history-loader.apply.workers must be at least 1");
+
+        verify(applyRepository, never()).claimFor(anyBoolean());
+        nothingWasApplied();
     }
 
     private void runAsTrial() {

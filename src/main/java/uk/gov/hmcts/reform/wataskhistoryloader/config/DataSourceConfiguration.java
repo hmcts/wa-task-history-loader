@@ -20,6 +20,8 @@ import javax.sql.DataSource;
  * <p>The local replica is the replica schema, cft_task_db, in the work database. In a trial it takes the changes
  * of APPLY and ROLLBACK in the replica's place, and the replica is only read. It has a pool of its own, so it
  * commits apart from the work schema, as the replica does.
+ *
+ * <p>Pool sizes are set here, not in application.yaml: a size given there would replace the one set here.
  */
 @Configuration
 public class DataSourceConfiguration {
@@ -31,8 +33,8 @@ public class DataSourceConfiguration {
 
     @Bean(PRIMARY)
     @ConfigurationProperties("history-loader.primary")
-    public HikariDataSource primaryDataSource() {
-        HikariDataSource dataSource = pool(PRIMARY);
+    public HikariDataSource primaryDataSource(LoaderProperties properties) {
+        HikariDataSource dataSource = pool(PRIMARY, 2, properties);
         refuseWrites(dataSource);
         return dataSource;
     }
@@ -40,7 +42,7 @@ public class DataSourceConfiguration {
     @Bean(REPLICA)
     @ConfigurationProperties("history-loader.replica")
     public HikariDataSource replicaDataSource(LoaderProperties properties) {
-        HikariDataSource dataSource = pool(REPLICA);
+        HikariDataSource dataSource = pool(REPLICA, 2, properties);
         if (!properties.getApply().isRealReplica()) {
             refuseWrites(dataSource);
         }
@@ -51,7 +53,7 @@ public class DataSourceConfiguration {
     @Bean(LOCAL_REPLICA)
     @ConfigurationProperties("history-loader.work")
     public HikariDataSource localReplicaDataSource(LoaderProperties properties) {
-        HikariDataSource dataSource = pool(LOCAL_REPLICA);
+        HikariDataSource dataSource = pool(LOCAL_REPLICA, 4, properties);
         waitBrieflyForLocks(dataSource, properties);
         return dataSource;
     }
@@ -59,7 +61,7 @@ public class DataSourceConfiguration {
     @Bean(WORK)
     @ConfigurationProperties("history-loader.work")
     public HikariDataSource workDataSource(LoaderProperties properties) {
-        HikariDataSource dataSource = pool(WORK);
+        HikariDataSource dataSource = pool(WORK, 4, properties);
         // SQL names the work tables without a schema; the connection says which work area they are in.
         dataSource.setSchema(properties.workSchemaInUse());
         return dataSource;
@@ -119,9 +121,14 @@ public class DataSourceConfiguration {
         return properties.getApply().isRealReplica() ? replicaTransaction : localReplicaTransaction;
     }
 
-    private static HikariDataSource pool(String name) {
+    /**
+     * A worker of APPLY or ROLLBACK can hold a connection of every pool at once until its task commits, so no
+     * pool has fewer connections than there are workers.
+     */
+    private static HikariDataSource pool(String name, int connections, LoaderProperties properties) {
         HikariDataSource dataSource = DataSourceBuilder.create().type(HikariDataSource.class).build();
         dataSource.setPoolName(name);
+        dataSource.setMaximumPoolSize(Math.max(connections, properties.getApply().getWorkers()));
         // Connect on first use, so a step does not need the databases it never touches to be reachable.
         dataSource.setInitializationFailTimeout(-1);
         return dataSource;

@@ -338,6 +338,7 @@ rule; the event is certain, its time or user is an estimate).
 | `history-loader.planning.match-tolerance` | `1m` | How long after an App Insights record its history row can have been stamped. See [Times](#times). |
 | `history-loader.copy-timeout` | `1h` | How long one COPY that reads task rows from the primary (`SNAPSHOT`) or the replica (back-test) may run. It replaces the server's `statement_timeout`, 60 seconds on the production primary, for that statement alone. `0` means no limit. |
 | `history-loader.apply.lock-timeout` | `5s` | How long a statement on the replica waits for a lock, above all a task's row held by replication. After that the task fails, is logged in `apply_failure`, and is picked up by the next `APPLY`. |
+| `history-loader.apply.workers` | `1` | How many tasks `APPLY` and `ROLLBACK` work on at once, each in its own transaction. Over a slow link it gets nearly that many times faster, and the replica takes that many times the load: start with 4 and watch replication lag. See [APPLY: Workers](manuals/06-apply.md#workers). |
 
 ## What is not rebuilt
 

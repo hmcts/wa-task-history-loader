@@ -110,5 +110,11 @@ public class LoaderProperties {
          * Stop after this many tasks. Zero means no limit.
          */
         private int maxTasks;
+        /**
+         * How many tasks APPLY and ROLLBACK work on at once, each in a transaction of its own on a connection of
+         * its own. Over a slow link a task spends most of its time waiting for the replica to answer, so both
+         * get nearly this many times faster; the replica takes this many times the load.
+         */
+        private int workers = 1;
     }
 }
