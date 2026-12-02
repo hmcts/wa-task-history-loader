@@ -9,6 +9,10 @@ import java.time.temporal.ChronoUnit;
  *
  * <p>{@code kind} is a Kusto keyword (as in {@code join kind=}), so the output column of that name is always
  * written {@code ['kind']}; a bare {@code kind} there fails to parse.
+ *
+ * <p>A user id is taken from the log line as it stands, up to the comma or bracket that ends it. IDAM ids
+ * are not all UUIDs (some accounts have a plain number), and Task Management writes the same text into the
+ * history row, so the id's shape is not checked here.
  */
 public final class TelemetryQueries {
 
@@ -21,8 +25,9 @@ public final class TelemetryQueries {
         | where cloud_RoleName == "%3$s" and message startswith "Task Action:"
         | extend verb = tolower(extract(@"Task Action: (\\w+) task request", 1, message)),
                  task_id = extract(@"task-id ([0-9a-f-]{36})", 1, message),
-                 actor = extract(@"user ([0-9a-f-]{36})", 1, message),
-                 assignee = extract(@"assignee (?:Optional\\[)?([0-9a-f-]{36})", 1, message)
+                 actor = extract(@"user ([^,\\s]+)", 1, message),
+                 assignee = extract(@"assignee Optional\\[([^\\]]+)\\]", 1, message)
+        | extend actor = iff(actor == "null", "", actor)
         | where isnotempty(verb) and isnotempty(task_id)
         | summarize actor = take_any(actor), assignee = take_any(assignee) by operation_Id, task_id, verb;
         requests

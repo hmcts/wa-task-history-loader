@@ -160,8 +160,9 @@ let actors = traces
 | where cloud_RoleName == "WA Task Management" and message startswith "Task Action:" and message contains task
 | extend verb = tolower(extract(@"Task Action: (\w+) task request", 1, message)),
          task_id = extract(@"task-id ([0-9a-f-]{36})", 1, message),
-         actor = extract(@"user ([0-9a-f-]{36})", 1, message),
-         assignee = extract(@"assignee (?:Optional\[)?([0-9a-f-]{36})", 1, message)
+         actor = extract(@"user ([^,\s]+)", 1, message),
+         assignee = extract(@"assignee Optional\[([^\]]+)\]", 1, message)
+| extend actor = iff(actor == "null", "", actor)
 | where isnotempty(verb) and isnotempty(task_id)
 | summarize actor = take_any(actor), assignee = take_any(assignee) by operation_Id, task_id, verb;
 requests
