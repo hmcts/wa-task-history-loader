@@ -39,8 +39,8 @@ history-loader:
   backtest-work-schema: ${LOADER_BACKTEST_WORK_SCHEMA:task_history_backtest}
 
   # UTC, for example 2026-11-05T09:12:44
-  gap-start:  2026-11-10T19:58:01
-  gap-end: 2026-11-16T17:13:05
+  gap-start: 2026-11-04T11:48:48
+  gap-end: 2026-11-10T21:35:51
 
   # Only for BACKTEST: the moment to pretend the primary was read.
   as-of: ${LOADER_AS_OF:}

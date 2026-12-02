@@ -30,8 +30,11 @@ final class SnapshotQueries {
      * For a back-test, run on the replica. Each task with a history row inside the period is given the row
      * the primary would have had at {@code asOf}: its last history row before then, with the three columns
      * history names differently put back under their tasks names.
+     *
+     * <p>As in a restore, a task created after the gap ended is left out. The replica received it normally,
+     * so nothing of it is rebuilt, and its rows must not be scored as rows the rebuild missed.
      */
-    static String tasksAsHistoryLeftThem(LocalDateTime gapStart, LocalDateTime asOf) {
+    static String tasksAsHistoryLeftThem(LocalDateTime gapStart, LocalDateTime gapEnd, LocalDateTime asOf) {
         return """
             select distinct on (h.task_id) h.task_id,
                    (to_jsonb(h) - '{update_id,updated,updated_by,update_action}'::text[])
@@ -39,10 +42,11 @@ final class SnapshotQueries {
                                            'last_updated_user', h.updated_by,
                                            'last_updated_action', h.update_action)
             from cft_task_db.task_history h
-            where h.updated < %2$s
+            where h.updated < %3$s
+              and h.created < %2$s
               and exists (select 1 from cft_task_db.task_history w
-                          where w.task_id = h.task_id and w.updated >= %1$s and w.updated < %2$s)
+                          where w.task_id = h.task_id and w.updated >= %1$s and w.updated < %3$s)
             order by h.task_id, h.updated desc, h.update_id desc"""
-            .formatted(literal(gapStart), literal(asOf));
+            .formatted(literal(gapStart), literal(gapEnd), literal(asOf));
     }
 }

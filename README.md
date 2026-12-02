@@ -363,6 +363,9 @@ Rebuilt and real rows are paired per task and action in time order. If one event
 missing (the second of three claims, say), the later pairs of that action on that task shift by one, which
 overstates their time error and user mismatches. Read the figures for repeated actions as a worst case.
 
+A task created at or after `gap-end` is no part of a back-test, as it is no part of a restore: the replica
+received it normally, so its rows are neither rebuilt nor counted as real rows to recover.
+
 ## Tests
 
 ```bash

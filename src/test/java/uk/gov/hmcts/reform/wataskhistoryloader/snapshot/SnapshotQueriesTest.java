@@ -23,11 +23,17 @@ class SnapshotQueriesTest {
 
     @Test
     void backtestLooksOnlyAtHistoryBeforeAsOfOfTasksWithARowInThePeriod() {
-        assertThat(SnapshotQueries.tasksAsHistoryLeftThem(GAP_START, AS_OF))
+        assertThat(SnapshotQueries.tasksAsHistoryLeftThem(GAP_START, GAP_END, AS_OF))
             .contains("from cft_task_db.task_history h")
             .contains("where h.updated < '2026-11-05 12:00:00.000000'::timestamp")
             .contains("w.updated >= '2026-11-03 14:08:00.123456'::timestamp"
                           + " and w.updated < '2026-11-05 12:00:00.000000'::timestamp")
             .contains("order by h.task_id, h.updated desc, h.update_id desc");
+    }
+
+    @Test
+    void backtestLeavesOutTasksCreatedAfterTheGapEndedAsARestoreDoes() {
+        assertThat(SnapshotQueries.tasksAsHistoryLeftThem(GAP_START, GAP_END, AS_OF))
+            .contains("and h.created < '2026-11-04 09:00:00.000000'::timestamp");
     }
 }

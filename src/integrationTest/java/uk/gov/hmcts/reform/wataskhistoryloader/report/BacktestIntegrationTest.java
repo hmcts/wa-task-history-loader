@@ -107,6 +107,18 @@ class BacktestIntegrationTest {
     }
 
     @Test
+    void leavesOutATaskCreatedAfterThePeriodSoItsRowsAreNotScoredAsMissed() {
+        backtestStep.run();
+
+        assertThat(work.queryForList(
+            "select task_id from %s.task_plan order by task_id".formatted(SCHEMA), String.class))
+            .containsExactly("task-all-in-gap", "task-claim-in-gap");
+        assertThat(work.queryForObject(
+            "select real_rows from %s.backtest_result where update_action = 'Configure'".formatted(SCHEMA),
+            Long.class)).isEqualTo(1L);
+    }
+
+    @Test
     void rebuiltRowsThatMatchAreOnTheSameSecondAsTheRealOnes() {
         backtestStep.run();
 
@@ -137,7 +149,8 @@ class BacktestIntegrationTest {
 
     /**
      * Intact history: a task claimed during the gap and completed after it, and a task created, claimed,
-     * completed and terminated inside the gap, each with the App Insights record of its requests.
+     * completed and terminated inside the gap, each with the App Insights record of its requests. A third task
+     * is created after the gap and before as-of: the replica received it normally, so it is no part of the test.
      */
     private void realHistory() {
         LocalDateTime yesterday = LocalDateTime.parse("2026-11-04T08:00:00");
@@ -163,6 +176,10 @@ class BacktestIntegrationTest {
         telemetry("INITIATION", "task-all-in-gap", at("10:00:08.800"), null);
         telemetry("CLAIM", "task-all-in-gap", at("10:10:00"), ALICE);
         telemetry("COMPLETE", "task-all-in-gap", at("10:30:00"), ALICE);
+
+        LocalDateTime createdC = at("14:00:00");
+        replicated(Change.of("task-after-gap", createdC, "UNASSIGNED", null, "Configure", SYSTEM_USER,
+                             at("14:00:10")));
     }
 
     private Map<String, List<Map<String, Object>>> replicaTables() {

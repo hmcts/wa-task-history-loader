@@ -156,6 +156,9 @@ order by real_rows desc;
 - **Same code as the restore.** Steps 2 and 3 are the EXTRACT and PLAN of a restore. Only the snapshot
   differs: it comes from the replica's history, because the primary no longer knows how tasks looked on
   an earlier day.
+- **Tasks created after the test period are left out.** A task created at or after `gap-end` reached the
+  replica normally, so a restore would not touch it. The back-test does not look at it, and its rows are
+  not counted as rows to recover.
 - **Running it again.** The snapshot, the plan and the comparison are redone. The extract skips the
   slices it already loaded.
 - **It never applies anything.** There is no APPLY in a back-test.

@@ -80,7 +80,8 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
 
     /**
      * For a back-test: rebuilds the tasks from the replica's own history as it stood at history-loader.as-of,
-     * and records that time as the moment the primary was read. Never touches the primary.
+     * and records that time as the moment the primary was read. Like the SNAPSHOT command, it leaves out the
+     * tasks created after the gap ended. Never touches the primary.
      */
     public void rebuildFromReplicaHistory() {
         LocalDateTime gapStart = gapStart();
@@ -92,7 +93,7 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
         }
         Long rebuilt = workTransaction.execute(status -> {
             long rows = copier.replace(
-                SNAPSHOT_TABLE, replica, SnapshotQueries.tasksAsHistoryLeftThem(gapStart, asOf));
+                SNAPSHOT_TABLE, replica, SnapshotQueries.tasksAsHistoryLeftThem(gapStart, gapEnd, asOf));
             settings.putAsOf(asOf);
             return rows;
         });

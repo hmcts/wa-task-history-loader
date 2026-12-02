@@ -225,6 +225,19 @@ class PrimaryTaskSnapshotStepIntegrationTest {
     }
 
     @Test
+    void backtestLeavesOutTasksCreatedAtOrAfterTheGapEndAsARestoreDoes() {
+        useBacktest();
+        insertHistory("created-just-before-gap-end", GAP_END.minusNanos(1_000), GAP_END.plusHours(1), "OPEN",
+                      "Create", "u");
+        insertHistory("created-at-gap-end", GAP_END, GAP_END.plusHours(1), "OPEN", "Create", "u");
+        insertHistory("created-after-gap", GAP_END.plusHours(2), GAP_END.plusHours(3), "OPEN", "Create", "u");
+
+        step.rebuildFromReplicaHistory();
+
+        assertThat(snapshotTaskIds()).containsExactly("created-just-before-gap-end");
+    }
+
+    @Test
     void backtestBreaksATieOnTheUpdateTimeWithTheLatestHistoryRow() {
         useBacktest();
         insertHistory("t1", GAP_START.plusHours(1), "FIRST", "Claim", "u");
@@ -325,11 +338,16 @@ class PrimaryTaskSnapshotStepIntegrationTest {
     }
 
     private void insertHistory(String taskId, LocalDateTime updated, String state, String action, String user) {
+        insertHistory(taskId, LONG_AGO, updated, state, action, user);
+    }
+
+    private void insertHistory(String taskId, LocalDateTime created, LocalDateTime updated, String state,
+                               String action, String user) {
         replica.update("""
             insert into cft_task_db.task_history
               (task_id, due_date_time, created, priority_date, state, update_action, updated_by, updated)
             values (?, ?, ?, ?, ?, ?, ?, ?)""",
-            taskId, Timestamp.valueOf(LONG_AGO.plusDays(30)), Timestamp.valueOf(LONG_AGO),
+            taskId, Timestamp.valueOf(LONG_AGO.plusDays(30)), Timestamp.valueOf(created),
             Timestamp.valueOf(LONG_AGO.plusDays(30)), state, action, user, Timestamp.valueOf(updated));
     }
 }

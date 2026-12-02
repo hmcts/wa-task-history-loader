@@ -14,6 +14,7 @@ as a diagram, lists the environment variables it needs, and gives the Gradle com
 | 6 | [APPLY](06-apply.md) | First as a trial on your machine, then on the real replica |
 | 7 | [ROLLBACK](07-rollback.md) | After every trial, and when an APPLY must be undone |
 | 8 | [Tests](08-tests.md) | You changed the code |
+| 9 | [Verify by hand](09-verify-by-hand.md) | You have run the operations and want to check the result yourself, task by task |
 
 ## The idea in one minute
 
