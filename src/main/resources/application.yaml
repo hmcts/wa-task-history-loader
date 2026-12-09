@@ -70,3 +70,7 @@ history-loader:
     # Tasks APPLY and ROLLBACK work on at once. Each worker adds its share of load on the replica: start with 4
     # and watch replication lag. Every connection pool gets at least this many connections.
     workers: ${LOADER_APPLY_WORKERS:1}
+  check:
+    # Only for CHECK, which says why tasks show another state on the replica than on the primary and changes
+    # nothing: a CSV or TSV file that lists the ids of the cases to check.
+    case-ids-file: ${LOADER_CHECK_CASE_IDS_FILE:}

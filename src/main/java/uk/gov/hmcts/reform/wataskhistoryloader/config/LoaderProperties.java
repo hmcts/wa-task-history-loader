@@ -4,6 +4,7 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDateTime;
 
@@ -54,6 +55,7 @@ public class LoaderProperties {
     private final Calibration calibration = new Calibration();
     private final Planning planning = new Planning();
     private final Apply apply = new Apply();
+    private final Check check = new Check();
 
     /**
      * The work schema this run uses.
@@ -65,10 +67,11 @@ public class LoaderProperties {
     /**
      * SNAPSHOT, EXTRACT, PLAN, REPORT, APPLY and ROLLBACK are the steps of a restore of the real gap. BACKTEST
      * is a whole back-test in one run: it hides an intact period of real history, rebuilds it and compares,
-     * and never changes replica data.
+     * and never changes replica data. CHECK stands apart from both: it says why tasks of given cases show another
+     * state on the replica than on the primary, and changes nothing.
      */
     public enum Command {
-        NONE, SNAPSHOT, EXTRACT, PLAN, REPORT, APPLY, ROLLBACK, BACKTEST
+        NONE, SNAPSHOT, EXTRACT, PLAN, REPORT, APPLY, ROLLBACK, BACKTEST, CHECK
     }
 
     @Data
@@ -116,5 +119,13 @@ public class LoaderProperties {
          * get nearly this many times faster; the replica takes this many times the load.
          */
         private int workers = 1;
+    }
+
+    @Data
+    public static class Check {
+        /**
+         * Only for CHECK: a CSV or TSV file that lists the ids of the cases whose tasks are checked.
+         */
+        private Path caseIdsFile;
     }
 }
