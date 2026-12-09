@@ -23,6 +23,7 @@ import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -129,6 +130,24 @@ class TrialIntegrationTest {
             .allMatch(id -> id > Collections.max(onReplica));
         // A task the plan does not touch is not copied.
         assertThat(rows(local, "tasks", "task-before-gap")).isEmpty();
+    }
+
+    @Test
+    void copiesARowThatRepeatsANoteWithThatNoteInItOnce() {
+        replica.update("update cft_task_db.task_history set notes = cast(? as jsonb) where task_id = 'task-old'",
+                       "[{\"code\": \"TA01\"}, {\"code\": \"TA02\"}, {\"code\": \"TA01\"}, {\"code\": \"TA01\"}]");
+        final List<String> replicaBefore = everyRow(replica);
+
+        trial();
+
+        assertThat(everyRow(replica)).isEqualTo(replicaBefore);
+        assertThat(local.queryForList("""
+            select notes::text from cft_task_db.task_history
+            where task_id = 'task-old' and update_id in (%s)""".formatted(
+                historyIds(replica, "task-old").stream().map(String::valueOf).collect(Collectors.joining(","))),
+                                      String.class))
+            .hasSize(3)
+            .containsOnly("[{\"code\": \"TA01\"}, {\"code\": \"TA02\"}]");
     }
 
     @Test

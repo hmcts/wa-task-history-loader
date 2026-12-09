@@ -122,6 +122,27 @@ class PrimaryTaskSnapshotStepIntegrationTest {
     }
 
     @Test
+    void restoreKeepsEachNoteOfATaskOnceAndTheRestOfItsRowAsItIs() {
+        insertPrimary("warned", LONG_AGO, GAP_START);
+        primary.update("""
+            update cft_task_db.tasks
+            set title = 'kept', has_warnings = true,
+                notes = '[{"code": "TA01", "noteType": "WARNING"}, {"code": "TA02", "noteType": "WARNING"},
+                          {"noteType": "WARNING", "code": "TA01"}, {"code": "TA01", "noteType": "WARNING"}]'
+            where task_id = 'warned'""");
+
+        step.run();
+
+        String withoutRepeats = primary.queryForObject("""
+            select (to_jsonb(t) || '{"notes": [{"code": "TA01", "noteType": "WARNING"},
+                                               {"code": "TA02", "noteType": "WARNING"}]}')::text
+            from cft_task_db.tasks t where task_id = 'warned'""", String.class);
+        assertThat(work.queryForObject(
+            "select data = cast(? as jsonb) from snapshot_it.primary_task where task_id = 'warned'",
+            Boolean.class, withoutRepeats)).isTrue();
+    }
+
+    @Test
     void restoreKeepsThePrimaryRowAsItIsWhateverColumnsTheReplicaHas() {
         primary.execute("alter table cft_task_db.tasks add column only_on_primary text");
         insertPrimary("t1", LONG_AGO, GAP_START);
@@ -310,7 +331,8 @@ class PrimaryTaskSnapshotStepIntegrationTest {
         return new PrimaryTaskSnapshotStep(
             properties, new NamedParameterJdbcTemplate(primaryDataSource), primaryDataSource,
             ReplicaDatabase.replica(), workTransaction,
-            new WorkTableCopier(workDataSource, workTransaction, properties), settings);
+            new WorkTableCopier(workDataSource, workTransaction, properties), settings,
+            new NotesSanitiser(new NamedParameterJdbcTemplate(workDataSource)));
     }
 
     private List<String> snapshotTaskIds() {

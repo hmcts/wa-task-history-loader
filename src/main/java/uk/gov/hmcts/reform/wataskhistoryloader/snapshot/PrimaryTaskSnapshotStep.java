@@ -34,6 +34,7 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
     private final TransactionTemplate workTransaction;
     private final WorkTableCopier copier;
     private final SettingRepository settings;
+    private final NotesSanitiser notesSanitiser;
 
     PrimaryTaskSnapshotStep(LoaderProperties properties,
                             @Qualifier("primaryJdbc") NamedParameterJdbcTemplate primaryJdbc,
@@ -41,7 +42,8 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
                             @Qualifier(DataSourceConfiguration.REPLICA) DataSource replica,
                             @Qualifier("workTransaction") TransactionTemplate workTransaction,
                             WorkTableCopier copier,
-                            SettingRepository settings) {
+                            SettingRepository settings,
+                            NotesSanitiser notesSanitiser) {
         this.properties = properties;
         this.primaryJdbc = primaryJdbc;
         this.primary = primary;
@@ -49,6 +51,7 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
         this.workTransaction = workTransaction;
         this.copier = copier;
         this.settings = settings;
+        this.notesSanitiser = notesSanitiser;
     }
 
     @Override
@@ -57,7 +60,7 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
     }
 
     /**
-     * Reads the tasks from the primary, and records when it read them.
+     * Reads the tasks from the primary, takes the repeats out of their notes, and records when it read them.
      */
     @Override
     public void run() {
@@ -71,6 +74,7 @@ public class PrimaryTaskSnapshotStep implements LoaderStep {
 
             long rows = copier.replace(
                 SNAPSHOT_TABLE, primary, SnapshotQueries.tasksAffectedByTheGap(gapStart, gapEnd));
+            notesSanitiser.removeRepeats();
 
             settings.putAsOf(asOf);
             return rows;

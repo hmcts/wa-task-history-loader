@@ -13,8 +13,8 @@ import java.util.stream.Collectors;
 /**
  * Fills the local replica of a trial (the cft_task_db schema of the work database). Before a task is applied
  * there, it is given what the replica holds for that task: the task's row, its history and its report records,
- * under the ids they have on the replica. APPLY then finds on the local replica exactly what it would find on
- * the real one.
+ * under the ids they have on the replica. APPLY then finds on the local replica what it would find on the real
+ * one, except that a note a row repeats is copied once ({@link ReplicaNotesSanitiser}).
  *
  * <p>The replica is only read, in one statement, so its four tables are seen as they stand at one moment.
  * Rows travel as JSON, written by the replica and read back by the local replica, as everywhere in this tool.
@@ -48,8 +48,8 @@ class LocalReplicaCopier {
         new TaskTable("task_assignments", "assignment_id"));
 
     private static final String READ = TABLES.stream()
-        .map(table -> "(select coalesce(jsonb_agg(to_jsonb(r)), '[]')::text from %s r where r.task_id in (:ids)) as %s"
-            .formatted(table.qualifiedName(), table.name()))
+        .map(table -> "(select coalesce(jsonb_agg(%s), '[]')::text from %s r where r.task_id in (:ids)) as %s"
+            .formatted(ReplicaNotesSanitiser.withoutRepeats("to_jsonb(r)"), table.qualifiedName(), table.name()))
         .collect(Collectors.joining(",\n       ", "select ", ""));
 
     private static final String DELETE = "delete from %s where task_id in (:ids)";

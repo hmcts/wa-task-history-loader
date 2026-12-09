@@ -36,6 +36,8 @@ class PrimaryTaskSnapshotStepTest {
     private WorkTableCopier copier;
     @Mock
     private SettingRepository settings;
+    @Mock
+    private NotesSanitiser notesSanitiser;
 
     private LoaderProperties properties;
     private PrimaryTaskSnapshotStep step;
@@ -44,7 +46,7 @@ class PrimaryTaskSnapshotStepTest {
     void setUp() {
         properties = new LoaderProperties();
         step = new PrimaryTaskSnapshotStep(
-            properties, primaryJdbc, primary, replica, workTransaction, copier, settings);
+            properties, primaryJdbc, primary, replica, workTransaction, copier, settings, notesSanitiser);
     }
 
     @Test
