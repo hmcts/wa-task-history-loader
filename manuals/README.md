@@ -15,6 +15,7 @@ as a diagram, lists the environment variables it needs, and gives the Gradle com
 | 7 | [ROLLBACK](07-rollback.md) | After every trial, and when an APPLY must be undone |
 | 8 | [Tests](08-tests.md) | You changed the code |
 | 9 | [Verify by hand](09-verify-by-hand.md) | You have run the operations and want to check the result yourself, task by task |
+| 10 | [CHECK](10-check.md) | You want to know how many tasks the replica shows in the wrong state, before a restore and after a trial |
 
 ## The idea in one minute
 
@@ -40,6 +41,7 @@ Each operation is one small job:
 | **BACKTEST** | Check the method on an older period where the right answer is known | Your machine only |
 | **APPLY** | Write the lines: first into a copy on your machine, then into the replica | A local copy, or **the replica** |
 | **ROLLBACK** | Take the lines out again | A local copy, or **the replica** |
+| **CHECK** | Count the tasks whose state on the replica is not the primary's | Your machine only |
 
 The replica is only read until you run APPLY or ROLLBACK with two explicit switches. Until then the
 database itself refuses any write from the tool.
@@ -117,6 +119,18 @@ The same as commands, for the first pass:
 Run them from the `wa-task-history-loader` folder, with Docker running. Wait ten minutes between
 SNAPSHOT and EXTRACT.
 
+[CHECK](10-check.md) is not a step of this chain. Run it before a restore to count the tasks that are
+not in sync, and again after the trial APPLY, with `check.local-replica=true`, to see whether they are
+in sync now:
+
+```bash
+./gradlew bootRun --args='--history-loader.command=CHECK'
+```
+
+```bash
+./gradlew bootRun --args='--history-loader.command=CHECK --history-loader.check.local-replica=true'
+```
+
 ## Who talks to what
 
 ```mermaid
@@ -156,6 +170,8 @@ The dotted arrow is the only way anything reaches the replica.
 | APPLY, replica | read | **write** | | write |
 | ROLLBACK, trial | | | | write, with the local replica |
 | ROLLBACK, replica | | **write** | | write |
+| CHECK | read | read | | write |
+| CHECK, after a trial | read | read | | write, reads the local replica |
 
 An empty cell means the operation does not connect to that system, so its variables are not needed.
 
@@ -165,11 +181,11 @@ The full list with defaults is in [Setup](00-setup.md#environment-variables).
 
 | Group | Variables | Used by |
 |---|---|---|
-| Primary | `PRIMARY_DB_HOST`, `PRIMARY_DB_PORT`, `PRIMARY_DB_NAME`, `PRIMARY_DB_USERNAME`, `PRIMARY_DB_PASSWORD`, `PRIMARY_DB_OPTIONS` | SNAPSHOT, APPLY |
-| Replica | `REPLICA_DB_HOST`, `REPLICA_DB_PORT`, `REPLICA_DB_NAME`, `REPLICA_DB_USERNAME`, `REPLICA_DB_PASSWORD`, `REPLICA_DB_OPTIONS` | PLAN, BACKTEST, APPLY, ROLLBACK on the replica |
+| Primary | `PRIMARY_DB_HOST`, `PRIMARY_DB_PORT`, `PRIMARY_DB_NAME`, `PRIMARY_DB_USERNAME`, `PRIMARY_DB_PASSWORD`, `PRIMARY_DB_OPTIONS` | SNAPSHOT, APPLY, CHECK |
+| Replica | `REPLICA_DB_HOST`, `REPLICA_DB_PORT`, `REPLICA_DB_NAME`, `REPLICA_DB_USERNAME`, `REPLICA_DB_PASSWORD`, `REPLICA_DB_OPTIONS` | PLAN, BACKTEST, APPLY, ROLLBACK on the replica, CHECK |
 | App Insights | `APP_INSIGHTS_APP_ID`, and `APP_INSIGHTS_API_KEY` or `APP_INSIGHTS_BEARER_TOKEN` | EXTRACT, BACKTEST |
 | Work database | `WORK_DB_HOST`, `WORK_DB_PORT`, `WORK_DB_NAME`, `WORK_DB_USERNAME`, `WORK_DB_PASSWORD` | All. The defaults work |
-| Behaviour | `LOADER_COMMAND`, `LOADER_AS_OF`, `LOADER_WORK_SCHEMA`, `LOADER_BACKTEST_WORK_SCHEMA`, `LOADER_COPY_TIMEOUT`, `LOADER_APPLY_REAL_REPLICA`, `LOADER_APPLY_MAX_TASKS`, `LOADER_APPLY_WORKERS` | See each manual |
+| Behaviour | `LOADER_COMMAND`, `LOADER_AS_OF`, `LOADER_WORK_SCHEMA`, `LOADER_BACKTEST_WORK_SCHEMA`, `LOADER_COPY_TIMEOUT`, `LOADER_APPLY_REAL_REPLICA`, `LOADER_APPLY_MAX_TASKS`, `LOADER_APPLY_WORKERS`, `LOADER_CHECK_LOCAL_REPLICA` | See each manual |
 
 The gap dates have no environment variable. They are set in `application.yaml` or on the command line,
 see [The gap dates](00-setup.md#the-gap-dates).

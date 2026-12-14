@@ -41,6 +41,14 @@ create table if not exists primary_task (
   data    jsonb not null
 );
 
+-- For CHECK: the state of every task the primary has changed since the gap started, and the time of that
+-- task's last change. Rewritten by every CHECK run.
+create table if not exists primary_task_state (
+  task_id      text primary key,
+  state        text,
+  last_updated timestamp not null
+);
+
 -- What the plan decided for each task. Rewritten by every PLAN run.
 create table if not exists task_plan (
   task_id       text primary key,

@@ -67,6 +67,14 @@ public final class TaskChanges {
         write(ReplicaDatabase.primaryJdbc(), change);
     }
 
+    /**
+     * Reaches only the local replica, as a change a trial APPLY made there. Its triggers write history and
+     * report records as the replica's do.
+     */
+    public static void appliedInTrial(Change change) {
+        write(ReplicaDatabase.localReplicaJdbc(), change);
+    }
+
     private static void write(JdbcTemplate jdbc, Change change) {
         Integer existing = jdbc.queryForObject(
             "select count(*) from cft_task_db.tasks where task_id = ?", Integer.class, change.taskId());

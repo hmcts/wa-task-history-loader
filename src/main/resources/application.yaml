@@ -39,8 +39,8 @@ history-loader:
   backtest-work-schema: ${LOADER_BACKTEST_WORK_SCHEMA:task_history_backtest}
 
   # UTC, for example 2026-11-05T09:12:44
-  gap-start: 2026-11-04T11:48:48
-  gap-end: 2026-11-10T21:35:51
+  gap-start: 2026-11-13T23:42:37
+  gap-end: 2026-11-22T03:47:00
 
   # Only for BACKTEST: the moment to pretend the primary was read.
   as-of: ${LOADER_AS_OF:}
@@ -71,6 +71,6 @@ history-loader:
     # and watch replication lag. Every connection pool gets at least this many connections.
     workers: ${LOADER_APPLY_WORKERS:1}
   check:
-    # Only for CHECK, which says why tasks show another state on the replica than on the primary and changes
-    # nothing: a CSV or TSV file that lists the ids of the cases to check.
-    case-ids-file: ${LOADER_CHECK_CASE_IDS_FILE:}
+    # Only for CHECK, which counts the tasks whose state on the replica is not the primary's. true, after a
+    # trial APPLY: the same check also runs on the local replica, to see how many of those tasks are in sync now.
+    local-replica: ${LOADER_CHECK_LOCAL_REPLICA:false}

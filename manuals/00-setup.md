@@ -137,6 +137,7 @@ The work database variables have working defaults. Leave them alone unless port 
 | `LOADER_APPLY_REAL_REPLICA` | `false` | `history-loader.apply.real-replica` | Where APPLY and ROLLBACK write: `false` is the local replica (trial), `true` the real replica |
 | `LOADER_APPLY_MAX_TASKS` | `0` | `history-loader.apply.max-tasks` | Stop APPLY after this many tasks. `0` means all |
 | `LOADER_APPLY_WORKERS` | `1` | `history-loader.apply.workers` | How many tasks APPLY and ROLLBACK work on at once. See [APPLY: Workers](06-apply.md#workers) |
+| `LOADER_CHECK_LOCAL_REPLICA` | `false` | `history-loader.check.local-replica` | CHECK only, after a trial APPLY: `true` runs the check on the local replica as well. See [CHECK](10-check.md) |
 
 > **Tip.** Give the one dangerous switch, `apply.real-replica`, on the command line of the one run that
 > needs it. An `export LOADER_APPLY_REAL_REPLICA=true` stays in the terminal and applies to every later
