@@ -67,10 +67,11 @@ public class LoaderProperties {
      * SNAPSHOT, EXTRACT, PLAN, REPORT, APPLY and ROLLBACK are the steps of a restore of the real gap. BACKTEST
      * is a whole back-test in one run: it hides an intact period of real history, rebuilds it and compares,
      * and never changes replica data. CHECK stands apart from both: it counts the tasks whose state on the replica
-     * is not the primary's, and changes neither.
+     * is not the primary's, and changes neither. INVESTIGATE looks in App Insights alone for the reason
+     * replication stopped at the gap start.
      */
     public enum Command {
-        NONE, SNAPSHOT, EXTRACT, PLAN, REPORT, APPLY, ROLLBACK, BACKTEST, CHECK
+        NONE, SNAPSHOT, EXTRACT, PLAN, REPORT, APPLY, ROLLBACK, BACKTEST, CHECK, INVESTIGATE
     }
 
     @Data
