@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import uk.gov.hmcts.reform.wataskhistoryloader.check.UnsyncedReasons.Reason;
 import uk.gov.hmcts.reform.wataskhistoryloader.config.LoaderProperties;
 
 import java.time.LocalDateTime;
@@ -34,9 +35,15 @@ class CheckStepTest {
     private static final String FOUND = "The primary has changed 3 tasks since the gap started at 2026-11-05T09:00."
         + " Comparing their state with the replica's";
     private static final String UNSYNCED = "Tasks whose state is not in sync on the replica: 2 of 3";
+    private static final String BEHIND_ON_REPLICA =
+        "Not in sync: 1 COMPLETED on the primary, ASSIGNED on the replica. For example: task-2-behind";
+    private static final String MISSING_ON_REPLICA =
+        "Not in sync: 1 COMPLETED on the primary, no report record on the replica. For example: task-3-missing";
 
     @Mock
     private TaskStateRepository repository;
+    @Mock
+    private UnsyncedReasons reasons;
 
     private final LogLines log = new LogLines();
     private final LoaderProperties properties = new LoaderProperties();
@@ -45,7 +52,7 @@ class CheckStepTest {
     @BeforeEach
     void setUp() {
         properties.setGapStart(GAP_START);
-        step = new CheckStep(properties, repository);
+        step = new CheckStep(properties, repository, reasons);
     }
 
     @AfterEach
@@ -64,12 +71,13 @@ class CheckStepTest {
 
         step.run();
 
-        assertThat(log.lines()).containsExactly(FOUND, UNSYNCED);
+        assertThat(log.lines()).containsExactly(FOUND, UNSYNCED, BEHIND_ON_REPLICA, MISSING_ON_REPLICA);
         verify(repository, never()).localReplicaTasks(any());
+        verifyNoInteractions(reasons);
     }
 
     @Test
-    void afterATrialSaysHowManyOfThoseTasksTheLocalReplicaShowsInThePrimarysState() {
+    void afterATrialSaysHowManyOfThoseTasksTheLocalReplicaShowsInThePrimarysStateAndWhyNotTheOthers() {
         properties.getCheck().setLocalReplica(true);
         primaryAndReplicaDifferOnTwoTasks();
         // Only the tasks that are not in sync on the replica are looked up, page by page.
@@ -77,12 +85,18 @@ class CheckStepTest {
             .thenReturn(Map.of("task-2-behind", completed("task-2-behind")));
         when(repository.localReplicaTasks(List.of("task-3-missing")))
             .thenReturn(Map.of("task-3-missing", noReportRecord("task-3-missing")));
+        when(reasons.of(List.of("task-3-missing")))
+            .thenReturn(List.of(new Reason("left UNRESOLVED by PLAN: auto-assignee-unknown", 1, "task-3-missing")));
 
         step.run();
 
+        // The task the local replica shows in the primary's state is fine, so it is not listed.
         assertThat(log.lines()).containsExactly(
             FOUND, UNSYNCED,
-            "After the trial APPLY, in sync on the local replica: 1 of those 2. Still not in sync: 1");
+            "After the trial APPLY, in sync on the local replica: 1 of those 2. Still not in sync: 1",
+            "Not in sync: 1 COMPLETED on the primary, no report record on the local replica."
+                + " For example: task-3-missing",
+            "Still not in sync: 1 left UNRESOLVED by PLAN: auto-assignee-unknown. For example: task-3-missing");
     }
 
     @Test
@@ -93,7 +107,7 @@ class CheckStepTest {
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("history-loader.gap-start is required");
 
-        verifyNoInteractions(repository);
+        verifyNoInteractions(repository, reasons);
     }
 
     /**

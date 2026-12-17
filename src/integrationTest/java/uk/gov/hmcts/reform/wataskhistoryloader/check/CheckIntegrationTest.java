@@ -44,6 +44,7 @@ class CheckIntegrationTest {
     private CheckStep checkStep;
 
     private final JdbcTemplate replica = ReplicaDatabase.replicaJdbc();
+    private final JdbcTemplate work = ReplicaDatabase.workJdbc();
     private LogLines log;
 
     @DynamicPropertySource
@@ -100,12 +101,18 @@ class CheckIntegrationTest {
         assertThat(log.lines()).containsExactly(
             "The primary has changed 5 tasks since the gap started at 2026-11-05T09:00. Comparing their state with"
                 + " the replica's",
-            "Tasks whose state is not in sync on the replica: 4 of 5");
+            "Tasks whose state is not in sync on the replica: 4 of 5",
+            "Not in sync: 1 COMPLETED on the primary, ASSIGNED on the replica. For example: completed-in-gap",
+            "Not in sync: 1 COMPLETED on the primary, UNASSIGNED on the replica. For example: report-record-stale",
+            "Not in sync: 1 COMPLETED on the primary, no report record on the replica."
+                + " For example: no-report-record",
+            "Not in sync: 1 UNASSIGNED on the primary, no report record on the replica."
+                + " For example: created-in-gap");
         assertThat(everyRow(replica)).isEqualTo(replicaBefore);
     }
 
     @Test
-    void afterATrialSaysHowManyOfTheTasksNotInSyncTheLocalReplicaShowsInThePrimarysState() {
+    void afterATrialSaysHowManyOfTheTasksNotInSyncTheLocalReplicaShowsInThePrimarysStateAndWhyNotTheOthers() {
         properties.getCheck().setLocalReplica(true);
 
         replicated(configured("in-sync"));
@@ -117,12 +124,16 @@ class CheckIntegrationTest {
         appliedInTrial(configured("applied-in-trial"));
         appliedInTrial(change("applied-in-trial", "COMPLETED", "Complete", at("10:00:00")));
 
-        // The trial copied this one to the local replica and left it as the replica has it.
+        // The trial copied this one to the local replica and left it as the replica has it: PLAN could not
+        // resolve it.
         replicated(configured("left-behind-in-trial"));
         lost(change("left-behind-in-trial", "CANCELLED", "Cancel", at("10:30:00")));
         appliedInTrial(configured("left-behind-in-trial"));
+        work.update("insert into " + SCHEMA + ".primary_task (task_id, data) values ('left-behind-in-trial', '{}')");
+        work.update("insert into " + SCHEMA + ".task_plan (task_id, on_replica, status, planned_rows, detail)"
+                        + " values ('left-behind-in-trial', true, 'UNRESOLVED', 0, 'auto-assignee-unknown')");
 
-        // The trial has not touched this one: the local replica does not have it.
+        // The trial has not touched this one: the local replica does not have it, and neither does the snapshot.
         lost(Change.of("not-in-trial", at("10:00:00"), "UNASSIGNED", null, "Configure", SYSTEM_USER,
                        at("10:00:09")));
 
@@ -132,7 +143,14 @@ class CheckIntegrationTest {
             "The primary has changed 4 tasks since the gap started at 2026-11-05T09:00. Comparing their state with"
                 + " the replica's",
             "Tasks whose state is not in sync on the replica: 3 of 4",
-            "After the trial APPLY, in sync on the local replica: 1 of those 3. Still not in sync: 2");
+            // applied-in-trial is not listed: the local replica shows it in the primary's state.
+            "After the trial APPLY, in sync on the local replica: 1 of those 3. Still not in sync: 2",
+            "Not in sync: 1 CANCELLED on the primary, UNASSIGNED on the local replica."
+                + " For example: left-behind-in-trial",
+            "Not in sync: 1 UNASSIGNED on the primary, no report record on the local replica."
+                + " For example: not-in-trial",
+            "Still not in sync: 1 left UNRESOLVED by PLAN: auto-assignee-unknown. For example: left-behind-in-trial",
+            "Still not in sync: 1 not in the snapshot. For example: not-in-trial");
     }
 
     private static Change configured(String taskId) {
