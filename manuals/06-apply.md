@@ -29,6 +29,7 @@ flowchart TD
     D --> E
     E -- "yes" --> X["Stop: ROLLBACK there first,<br/>then PLAN again"]
     E -- "no" --> G["Apply the planned tasks,<br/>100 at a time"]
+    G --> H["Bring final states up to date,<br/>see Workflow: final states"]
 ```
 
 APPLY does not wait for replication. The gap is long past, so a task the replica still lacks is lost,
@@ -65,6 +66,73 @@ replication never work on one task at the same moment.
 The tool creates nothing on the replica: no schema, no table, no function, not even a temporary one. It
 only inserts, updates and deletes rows in the replica's own `cft_task_db` tables.
 
+## Workflow: final states
+
+Once the whole plan has been applied, APPLY goes through the snapshot one more time. It makes the
+replica show the state the primary has for every task of the snapshot, whatever PLAN made of the task.
+This is about the final state only. It restores no history.
+
+A task can be out of sync in two ways, and both are put right:
+
+| What is wrong on the replica | What APPLY does |
+|---|---|
+| The task's row is older than the primary's, or missing | Copies the primary's row. The target's own triggers write the last history row and set the state in the report record |
+| The task has no report record | The replica builds a report record only from a history that starts with the task's creation. Where that row is missing, APPLY inserts one made from the primary's row, and the record is built |
+
+```mermaid
+flowchart TD
+    A["The plan has been applied"] --> B{"apply.max-tasks set?"}
+    B -- "yes" --> X["Skipped: this run is a sample"]
+    B -- "no" --> C["Take the next 100 tasks of the snapshot"]
+    C --> D["Ask the replica which of them have no report record,<br/>or a row that is missing or older than the primary's"]
+    D --> E{"Does the task's history<br/>start with its creation?"}
+    E -- "no" --> F["Insert a creation row<br/>made from the primary's row"]
+    E -- "yes" --> G["Create the task's row from the primary's, or bring it<br/>up to date. The target's own triggers write the last<br/>history row and build the report record"]
+    F --> G
+    G --> H{"More tasks in<br/>the snapshot?"}
+    H -- "yes" --> C
+    H -- "no" --> I["Log how many tasks were out of sync"]
+```
+
+**The creation row is made up.** It is the task as the primary has it now, but `UNASSIGNED` with no
+assignee, with the action `Configure`, timed at the task's `created`, and with no `updated_by`. It is not
+the row Task Management wrote: who the task was first given to is not known. It is there so that the
+replica reports the task at all. You can tell these rows apart by the empty `updated_by` on a `Configure`
+row, and the audit lists them in `applied_row` with `via = 'INSERT'`.
+
+The tasks this catches are the ones the plan did not put right:
+
+| Task | Why it was still out of sync |
+|---|---|
+| `UNRESOLVED` in the plan | PLAN could not work out its history, so nothing was applied. A task created in the gap is then still missing on the replica |
+| `NOTHING_TO_DO` in the plan | Its history inside the gap is complete. Its last change was lost outside the gap |
+| Applied as `INSERTED` | Rows inside the gap were inserted. Its last change was lost outside the gap |
+| `FAILED` in APPLY | Its planned rows could not be applied |
+| Not in the plan | PLAN has not run since the snapshot |
+| Loaded from a dump | Its row and later history were loaded by hand, without the row of its creation |
+
+Each of them is handled as a planned task, see
+[what happens to one task](#workflow-what-happens-to-one-task). It is locked, saved in the audit, so
+[ROLLBACK](07-rollback.md) covers it, and counted by its outcome, see [Outcomes](#outcomes). A row that
+replication has moved on in the meantime is not overwritten. A task the replica lacked is created only
+if the primary has not changed it since the snapshot, as for a planned task.
+
+What it does not do:
+
+- **It restores no history.** The changes lost between the replica's last history row and the primary's
+  row stay missing. Only the last one is written, and the creation row where that was missing.
+- **It does not look at a task without a case.** The replica keeps no history and no report record of a
+  task whose `case_id` is empty.
+- **It does not run when `apply.max-tasks` is set.** A limited run is a sample of the plan.
+
+In a trial, a task the trial has changed is looked up on the local replica, and every other task on the
+replica. Those others are copied to the local replica first, as the planned tasks are, and only the
+local replica is changed.
+
+A task put right here is marked `APPLIED` in the plan, also when PLAN left it `UNRESOLVED` or APPLY
+failed on it. The planned history rows of a failed task are then not tried again by this plan. Run
+SNAPSHOT, EXTRACT and PLAN again to plan them once more.
+
 ## Part A: the trial on the local replica
 
 ### Before you start
@@ -78,7 +146,7 @@ only inserts, updates and deletes rows in the replica's own `cft_task_db` tables
 |---|---|---|
 | `REPLICA_DB_*` | Yes | The trial copies the replica's rows of each task to your machine first. Read access is enough |
 | `PRIMARY_DB_*` | Yes | For a task the replica never had, APPLY asks the primary whether it changed since the snapshot |
-| `LOADER_APPLY_MAX_TASKS` | Optional | Stop after this many tasks |
+| `LOADER_APPLY_MAX_TASKS` | Optional | Stop after this many tasks, and leave [final states](#workflow-final-states) alone |
 | `LOADER_APPLY_WORKERS` | Optional | How many tasks to work on at once. Default 1. See [Workers](#workers) |
 | `LOADER_APPLY_REAL_REPLICA` | Leave unset | Unset means trial |
 
@@ -137,6 +205,15 @@ APPLY: 31 of 100 tasks done (31.0%) in 10s. Speed: 3.1 tasks/s. About 22s left. 
 APPLY: 64 of 100 tasks done (64.0%) in 20s. Speed: 3.2 tasks/s. About 11s left. Outcomes so far: {INSERTED=6, SEEDED=25, SYNCED=33}
 APPLY: 97 of 100 tasks done (97.0%) in 30s. Speed: 3.2 tasks/s. About 0s left. Outcomes so far: {INSERTED=9, SEEDED=37, SYNCED=51}
 Applied 100 tasks to the local replica (a trial; set history-loader.apply.real-replica=true for the real one) in 31s. Outcomes: {INSERTED=9, SEEDED=38, SYNCED=53}
+Final states: not checked, because history-loader.apply.max-tasks limits this run
+Finished APPLY
+```
+
+A run of the whole plan ends with the final states instead:
+
+```text
+Final states: looking for tasks of the snapshot the replica does not show as the primary has them
+Final states: 212 tasks were out of sync. Outcomes: {SEEDED=3, SYNCED=207, FAILED=2}
 Finished APPLY
 ```
 
@@ -150,7 +227,9 @@ How to read it:
 | `Speed: 3.1 tasks/s` | The average since the run started, all workers together |
 | `About 22s left` | The tasks left at that speed. It is rough at first and settles as the run goes on |
 | `Outcomes so far` | The tasks done, counted as in [Outcomes](#outcomes). A `FAILED` count that keeps growing is a reason to stop and look |
-| `Applied 100 tasks ... in 31s` | The run is over, and how long it took |
+| `Applied 100 tasks ... in 31s` | The plan is done, and how long it took |
+| `Final states: not checked` | Only with `max-tasks`: the final states were left alone |
+| `Final states: 212 tasks were out of sync` | How many tasks of the snapshot the replica did not show as the primary has them after the plan was applied, and how putting them right ended. See [Workflow: final states](#workflow-final-states). Nothing is logged while it looks |
 
 A task that fails also gets a line of its own, with the reason, the moment it fails.
 
@@ -236,7 +315,7 @@ Give the settings below on the command line of each run, not as exported variabl
 | Setting | Meaning |
 |---|---|
 | `--history-loader.apply.real-replica=true` | Write to the real replica |
-| `--history-loader.apply.max-tasks=100` | Stop after 100 tasks |
+| `--history-loader.apply.max-tasks=100` | Stop after 100 tasks, and leave [final states](#workflow-final-states) alone |
 | `--history-loader.apply.workers=4` | Work on 4 tasks at once. See [Workers](#workers) |
 
 ### Run it
@@ -328,7 +407,15 @@ order by failed_at desc;
 ```
 
 A failed task stays `PLANNED`, so the next APPLY tries it again. The usual cause is a task's row that
-replication held locked for more than five seconds.
+replication held locked for more than five seconds. The exception is a failed task that is
+out of sync: a run of the whole plan puts its final state right at the end and marks the task `APPLIED`,
+see [Workflow: final states](#workflow-final-states).
+
+The final states are counted in a log line of their own, with the same outcomes. There `SYNCED` is a
+task whose row was brought up to date, and `SEEDED` one the replica lacked. `INSERTED` is a task whose
+row was up to date already, so only its creation row or its report record was missing. A task also ends
+`INSERTED` when replication moved its row on while it was looked at: the primary's earlier row is then
+added as a history row and the newer row is kept.
 
 ## Report records
 

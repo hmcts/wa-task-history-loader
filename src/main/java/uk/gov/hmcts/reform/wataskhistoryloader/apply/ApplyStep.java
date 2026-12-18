@@ -31,6 +31,7 @@ public class ApplyStep implements LoaderStep {
     private final ApplyRepository applyRepository;
     private final TaskRestorer taskRestorer;
     private final LocalReplicaCopier localReplicaCopier;
+    private final FinalStateSync finalStateSync;
     private final Clock clock;
 
     @Override
@@ -78,6 +79,7 @@ public class ApplyStep implements LoaderStep {
             log.warn("{} tasks changed on the primary after the snapshot. Run SNAPSHOT, EXTRACT, PLAN and APPLY"
                          + " again to pick them up.", outcomes.get(ApplyOutcome.DEFERRED_CHANGED_SINCE_SNAPSHOT));
         }
+        finalStateSync.run();
     }
 
     static String describe(boolean realReplica) {

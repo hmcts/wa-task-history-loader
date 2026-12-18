@@ -46,6 +46,8 @@ class ApplyStepTest {
     private TaskRestorer taskRestorer;
     @Mock
     private LocalReplicaCopier localReplicaCopier;
+    @Mock
+    private FinalStateSync finalStateSync;
 
     private final MovableClock clock = new MovableClock();
     private final LogLines log = new LogLines();
@@ -56,7 +58,7 @@ class ApplyStepTest {
     void setUp() {
         properties = new LoaderProperties();
         properties.getApply().setRealReplica(true);
-        step = new ApplyStep(properties, applyRepository, taskRestorer, localReplicaCopier, clock);
+        step = new ApplyStep(properties, applyRepository, taskRestorer, localReplicaCopier, finalStateSync, clock);
     }
 
     @AfterEach
@@ -171,6 +173,19 @@ class ApplyStepTest {
         assertThatCode(() -> step.run()).doesNotThrowAnyException();
 
         verify(taskRestorer).apply(T3);
+    }
+
+    @Test
+    void bringsFinalStatesUpToDateOnceThePlanIsApplied() {
+        when(applyRepository.nextPlanned("", PAGE)).thenReturn(List.of(T1));
+        when(applyRepository.nextPlanned("t1", PAGE)).thenReturn(List.of());
+        when(taskRestorer.apply(T1)).thenReturn(ApplyOutcome.INSERTED);
+
+        step.run();
+
+        InOrder order = inOrder(taskRestorer, finalStateSync);
+        order.verify(taskRestorer).apply(T1);
+        order.verify(finalStateSync).run();
     }
 
     // ---------------------------------------------------------------- workers
@@ -307,7 +322,7 @@ class ApplyStepTest {
 
     private void nothingWasApplied() {
         verify(applyRepository, never()).nextPlanned(anyString(), anyInt());
-        verifyNoInteractions(taskRestorer);
+        verifyNoInteractions(taskRestorer, finalStateSync);
     }
 
     private static PlannedTask task(String taskId) {

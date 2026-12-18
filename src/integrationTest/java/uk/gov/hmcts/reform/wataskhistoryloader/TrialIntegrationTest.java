@@ -173,6 +173,32 @@ class TrialIntegrationTest {
     }
 
     @Test
+    void bringsATaskThePlanLeftAloneToThePrimarysFinalStateOnTheLocalReplicaOnly() {
+        LocalDateTime created = at("08:00:00");
+        // Completed after the gap, and that change was lost too: the gap holds nothing for PLAN to restore.
+        replicated(Change.of("task-late", created, "UNASSIGNED", null, "Configure", SYSTEM_USER, at("08:00:10")));
+        lost(Change.of("task-late", created, "COMPLETED", ALICE, "Complete", ALICE, at("13:00:00"))
+                 .withProcess("EXUI_USER_COMPLETION"));
+        // Its last change was lost in the gap, so APPLY brings its row up to date itself.
+        replicated(Change.of("task-synced", created, "UNASSIGNED", null, "Configure", SYSTEM_USER, at("08:00:10")));
+        replicated(Change.of("task-synced", created, "ASSIGNED", ALICE, "Claim", ALICE, at("08:30:00")));
+        lost(Change.of("task-synced", created, "UNASSIGNED", null, "Unclaim", ALICE, at("09:30:00.020")));
+        lost(Change.of("task-synced", created, "ASSIGNED", BOB, "Claim", BOB, at("10:00:00.030")));
+        telemetry("UNCLAIM", "task-synced", at("09:30:00"), ALICE);
+        telemetry("CLAIM", "task-synced", at("10:00:00"), BOB);
+        final List<String> replicaBefore = everyRow(replica);
+
+        trial();
+
+        assertThat(everyRow(replica)).isEqualTo(replicaBefore);
+        assertThat(local.queryForObject(
+            "select state from cft_task_db.reportable_task where task_id = 'task-late'", String.class))
+            .isEqualTo("COMPLETED");
+        assertThat(actions(local, "task-late")).containsExactly("Configure", "Complete");
+        assertThat(actions(local, "task-synced")).containsExactly("Configure", "Claim", "Unclaim", "Claim");
+    }
+
+    @Test
     void rollbackLeavesTheLocalReplicaHoldingWhatTheReplicaHolds() {
         trial();
 
